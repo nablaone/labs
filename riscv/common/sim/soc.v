@@ -42,7 +42,7 @@ module soc (
     wire [13:0] widx    = mem_addr[15:2];
 
     integer cycle = 0;
-    integer maxcycles = 1_000_000;
+    integer maxcycles = 20_000_000;
 
     always @(posedge clk) begin
         if (mem_rstrb)

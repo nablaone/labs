@@ -4,5 +4,5 @@ EXP_RTL   := rtl/femtorv32_quark.v
 EXP_TB    := sim/tb.v
 EXP_DEFS  := -DBENCH
 # Programs: looked up in this experiment's sw/<name>/ first, then common/sw/<name>/.
-EXP_PROGS := hello
+EXP_PROGS := hello dot8
 EXP_MARCH := rv32i

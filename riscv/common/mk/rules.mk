@@ -15,7 +15,7 @@ define prog_rules
 $(2)/prog.elf: $(wildcard $(1)/*.c $(1)/*.S) $(wildcard $(RT)/*)
 	@mkdir -p $(2)
 	$(CROSS)gcc -march=$(3) -mabi=ilp32 -Os -g -ffreestanding -nostdlib -Wall \
-		-I$(RT) -T $(RT)/link.ld $(RT)/crt0.S $(wildcard $(1)/*.c $(1)/*.S) \
+		-I$(RT) -Icommon/sw -T $(RT)/link.ld $(RT)/crt0.S $(wildcard $(1)/*.c $(1)/*.S) \
 		-Wl,--no-warn-rwx-segments -lgcc -o $$@
 	$(CROSS)objdump -d $$@ > $(2)/prog.lst
 
