@@ -97,6 +97,9 @@ Conventions:
   `make qemu E=09 P=llm_chat`): the UART RX in soc_h.v reads the
   simulator's stdin. It is never in EXP_PROGS, so make run/compare never
   wait for input.
+- Profiling: `make prof E=09 P=llm` (common/sim/prof.v hooked at the
+  retire point, report by common/tools/profile.py). Profile before adding
+  opcodes; current findings are in docs/profile-exp09.md.
 - exp.mk knobs: `EXP_RAM_KB` (bench RAM and link size, default 64),
   `EXP_SIM` (icarus | verilator; `SIM=` overrides), `EXP_SIMARGS`,
   `EXP_BENCH`. Long runs (the LLM) need Verilator.

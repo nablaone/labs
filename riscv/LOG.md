@@ -582,3 +582,39 @@ Icarus. That was the cause of the off-by-one bench counter between the
 two simulators. soc_h.v now releases reset from a clocked register on
 the same (4th) edge. Icarus numbers are unchanged, and Verilator now
 matches them exactly, bench counter included (hello 459, dot8_rvv 39276).
+
+## 2026-11-29 — [09] instruction-level profile of the LLM
+
+New tooling:
+common/sim/prof.v hooks the retire point (MW_instr leaving W). Per
+instruction address it records retirements and cycles (cycles since the
+previous retirement, so stalls and bubbles are charged to the
+instruction that waited). With +prof it writes prof.txt in final.
+common/tools/profile.py turns that into a report: by function and by
+source line (addr2line -i, inlined frames attributed innermost),
+instruction mix, hottest instructions with disassembly.
+make prof E=09 P=llm.
+Hooked into exp 09's tb, which is a change to a committed experiment,
+but additive and inactive without +prof. All results are unchanged.
+Build-rule bug found: headers and gen/ files weren't dependencies, so
+make llm-gen LLM_STEPS=128 didn't rebuild the ELF and the "128" run was
+really the old 32-position binary. Fixed (LLM_DEPS plus *.h in
+prog_rules).
+
+Results at 128 positions: 602.7M cycles, 4.71M cycles/token, CPI 1.07.
+The matmul MAC loop (8 instructions per MAC, all CPI 1.00) is 44%.
+Attention value accumulation is 32%, of which about 110M cycles is the
+64-bit shift helper: shr() isn't inlined at -Os, the int64 shift goes
+to libgcc __ashldi3, about 42 cycles per shift, 2.6M calls. Other
+64-bit shifts are 8%. q.k dot 3.5%, exp 2%, quantize 2%, all nonlinear
+ops together 1.5%.
+At 32 positions: matmul 63%, shifts 19%, attention small.
+Full analysis and opcode ranking: docs/profile-exp09.md.
+
+Lessons:
+The pipeline is fine (CPI 1.07). The cost is instruction count, so
+opcodes must remove instructions: a packed dot4 (6 instructions per 4
+MACs instead of 8 per MAC) is worth about -36%.
+A third of the time is a software artefact (64-bit shifts through
+libgcc), so fix it in C before building hardware for it.
+The "slow" nonlinear ops are 1.5-3%. Opcodes for them don't pay yet.

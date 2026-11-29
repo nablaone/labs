@@ -14,7 +14,7 @@ EXPS   := $(sort $(patsubst exp/%/,%,$(wildcard exp/*/)))
 # (RAM_KB: 64 unless the experiment sets EXP_RAM_KB).
 RAM_KB ?= 64
 define prog_rules
-$(2)/prog.elf: $(wildcard $(1)/*.c $(1)/*.S) $(wildcard $(RT)/*)
+$(2)/prog.elf: $(wildcard $(1)/*.c $(1)/*.S $(1)/*.h) $(wildcard $(RT)/*) $(LLM_DEPS)
 	@mkdir -p $(2)
 	$(CROSS)gcc -march=$(3) -mabi=ilp32 -Os -g -ffreestanding -nostdlib -Wall \
 		-I$(RT) -Icommon/sw -T $(RT)/link.ld -Wl,--defsym=__ram_size=$$$$(($(RAM_KB)*1024)) $(RT)/crt0.S $(wildcard $(1)/*.c $(1)/*.S) \
@@ -25,6 +25,10 @@ $(2)/prog.hex: $(2)/prog.elf
 	$(CROSS)objcopy -O binary --pad-to $$$$((0x80000000 + $(RAM_KB)*1024)) $$< $(2)/prog.bin
 	od -An -v -tx4 -w4 $(2)/prog.bin | tr -d ' ' > $$@
 endef
+
+# Headers and generated model data are included, not compiled directly,
+# so list them as dependencies: a new export (or LLM_STEPS) must rebuild.
+LLM_DEPS = $(wildcard common/sw/llm/*.c common/sw/llm/*.h common/sw/llm/gen/*)
 
 # Where a program's sources live: experiment's own sw/ wins over common/sw/.
 prog_src = $(firstword $(wildcard $(EXP)/sw/$(1) common/sw/$(1)))
@@ -88,6 +92,15 @@ run: $(SIM_BIN) $(foreach p,$(PROGS),$(EOUT)/$(p)/prog.hex)
 		echo "== $(EXPN) / $$p"; \
 		(cd $(EOUT)/$$p && $(SIM_CMD) +hex=prog.hex $(EXP_SIMARGS) $(SIMARGS)) \
 			| grep -v '^VCD info\|\$$finish called\|Verilog \$$finish'; \
+	done
+
+# instruction-level hotspot report: make prof E=09 P=llm
+prof: $(SIM_BIN) $(foreach p,$(PROGS),$(EOUT)/$(p)/prog.hex)
+	@for p in $(PROGS); do \
+		echo "== $(EXPN) / $$p (profiling)"; \
+		(cd $(EOUT)/$$p && $(SIM_CMD) +hex=prog.hex +prof $(EXP_SIMARGS) $(SIMARGS)) | grep '^\[' ; \
+		python3 -I common/tools/profile.py $(EOUT)/$$p/prof.txt $(EOUT)/$$p/prog.elf > $(EOUT)/$$p/profile.txt; \
+		cat $(EOUT)/$$p/profile.txt; \
 	done
 
 # interactive LLM on the RTL: the simulator's stdin/stdout is the UART
@@ -204,4 +217,4 @@ new:
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: run lint qemu list compare all new clean
+.PHONY: run lint qemu list compare all new clean prof chat

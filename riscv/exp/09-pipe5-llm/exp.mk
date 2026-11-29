@@ -4,7 +4,7 @@
 EXP_RTL   := rtl/pipeline7.v rtl/vu.v
 EXP_TB    := sim/tb.v
 EXP_DEFS  := -DBENCH
-EXP_BENCH := common/sim/soc_h.v
+EXP_BENCH := common/sim/soc_h.v common/sim/prof.v
 EXP_RAM_KB := 1024
 # Programs: looked up in this experiment's sw/<name>/ first, then common/sw/<name>/.
 # llm needs "make llm-gen" first (model export + host golden).

@@ -7,6 +7,7 @@
 #   make run E=01 P=hello              one program
 #   make run E=01 P=hello SIMARGS=+vcd also dump build/<exp>/<prog>/tb.vcd
 #   make lint E=01                     verilator lint of the experiment's RTL
+#   make prof E=09 P=llm               instruction-level hotspot report (+prof)
 #   make qemu P=hello                  reference run on qemu-system-riscv32
 #   make compare                       every experiment x program, cycle counts
 #   make new E=02 FROM=01 NAME=quark-mac   copy an experiment to start a variant
@@ -29,7 +30,7 @@ image:
 shell:
 	docker run --rm -it -v $(CURDIR):/work $(IMAGE) bash
 
-TARGETS := all list run lint qemu compare new clean llm-gen chat
+TARGETS := all list run lint qemu compare new clean llm-gen chat prof
 # -i passes stdin through (for chat); -t only when stdin is a terminal
 TTY := $(shell [ -t 0 ] && echo -t)
 $(TARGETS):

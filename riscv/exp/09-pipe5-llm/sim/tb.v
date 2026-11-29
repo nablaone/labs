@@ -32,6 +32,13 @@ module tb;
             $finish;
         end
 
+    // Instruction profiler, off unless +prof (common/sim/prof.v). An
+    // instruction retires when it leaves W: MW_instr is not a bubble.
+    prof profiler (
+        .clk(clk), .reset_n(reset_n),
+        .retire(cpu.MW_instr != 32'h00000033), .pc(cpu.MW_PC), .instr(cpu.MW_instr)
+    );
+
     final begin
         $display("[tb] pipeline: %0d cycles, %0d instructions retired, CPI %0.3f",
                  cpu.cycle, cpu.instret, cpu.cycle * 1.0 / cpu.instret);
