@@ -10,17 +10,19 @@ EXPS   := $(sort $(patsubst exp/%/,%,$(wildcard exp/*/)))
 # ---- program build -------------------------------------------------------
 # $(call prog_rules,<srcdir>,<outdir>,<march>)
 # Builds <outdir>/prog.elf and <outdir>/prog.hex from all .c/.S in <srcdir>
-# plus the common runtime. The hex is padded to the full 64 KB of RAM.
+# plus the common runtime. The hex is padded to the full RAM size
+# (RAM_KB: 64 unless the experiment sets EXP_RAM_KB).
+RAM_KB ?= 64
 define prog_rules
 $(2)/prog.elf: $(wildcard $(1)/*.c $(1)/*.S) $(wildcard $(RT)/*)
 	@mkdir -p $(2)
 	$(CROSS)gcc -march=$(3) -mabi=ilp32 -Os -g -ffreestanding -nostdlib -Wall \
-		-I$(RT) -Icommon/sw -T $(RT)/link.ld $(RT)/crt0.S $(wildcard $(1)/*.c $(1)/*.S) \
+		-I$(RT) -Icommon/sw -T $(RT)/link.ld -Wl,--defsym=__ram_size=$$$$(($(RAM_KB)*1024)) $(RT)/crt0.S $(wildcard $(1)/*.c $(1)/*.S) \
 		-Wl,--no-warn-rwx-segments -lgcc -o $$@
 	$(CROSS)objdump -d $$@ > $(2)/prog.lst
 
 $(2)/prog.hex: $(2)/prog.elf
-	$(CROSS)objcopy -O binary --pad-to 0x80010000 $$< $(2)/prog.bin
+	$(CROSS)objcopy -O binary --pad-to $$$$((0x80000000 + $(RAM_KB)*1024)) $$< $(2)/prog.bin
 	od -An -v -tx4 -w4 $(2)/prog.bin | tr -d ' ' > $$@
 endef
 
@@ -39,25 +41,58 @@ EXP_MARCH := rv32i
 EXP_DEFS  :=
 EXP_QEMU_CPU :=
 EXP_BENCH := $(SOC)
+EXP_RAM_KB := 64
+EXP_SIM := icarus
+EXP_SIMARGS :=
 include $(EXP)/exp.mk
+RAM_KB := $(EXP_RAM_KB)
+# SIM=icarus|verilator on the command line overrides the experiment's EXP_SIM
+SIM ?= $(EXP_SIM)
 EXPN   := $(notdir $(EXP))
 EOUT   := $(BUILD)/$(EXPN)
 PROGS  := $(if $(P),$(P),$(EXP_PROGS))
+ifneq ($(filter chat,$(MAKECMDGOALS)),)
+PROGS  := llm_chat
+endif
 TBVVP  := $(EOUT)/tb.vvp
 
 $(foreach p,$(PROGS),$(if $(call prog_src,$(p)),,$(error program $(p) not found in $(EXP)/sw or common/sw)))
 $(foreach p,$(PROGS),$(eval $(call prog_rules,$(call prog_src,$(p)),$(EOUT)/$(p),$(EXP_MARCH))))
 
-$(TBVVP): $(addprefix $(EXP)/,$(EXP_RTL) $(EXP_TB)) $(EXP_BENCH)
-	@mkdir -p $(EOUT)
-	iverilog -g2012 $(EXP_DEFS) -I$(EXP)/rtl -s tb -o $@ $^
+SIM_SRCS := $(addprefix $(EXP)/,$(EXP_RTL) $(EXP_TB)) $(EXP_BENCH)
 
-run: $(TBVVP) $(foreach p,$(PROGS),$(EOUT)/$(p)/prog.hex)
+# Icarus: interpreted, slow (~50-100K cycles/s), the reference simulator
+$(TBVVP): $(SIM_SRCS)
+	@mkdir -p $(EOUT)
+	iverilog -g2012 $(EXP_DEFS) -DRAM_KB=$(RAM_KB) -I$(EXP)/rtl -s tb -o $@ $^
+
+# Verilator: compiled to C++, ~50-100x faster; needed for the LLM runs.
+# Same testbench and bench (--timing handles the # delays).
+TBVL := $(EOUT)/vl/Vtb
+$(TBVL): $(SIM_SRCS)
+	@mkdir -p $(EOUT)/vl
+	verilator --binary --timing -O3 --timescale 1ns/1ps -Wno-fatal -Wno-lint -Wno-style \
+		$(EXP_DEFS) -DRAM_KB=$(RAM_KB) -I$(EXP)/rtl --top-module tb \
+		--Mdir $(EOUT)/vl -j 4 $^ > $(EOUT)/vl/build.log
+
+ifeq ($(SIM),verilator)
+SIM_BIN := $(TBVL)
+SIM_CMD := ../vl/Vtb
+else
+SIM_BIN := $(TBVVP)
+SIM_CMD := vvp -n ../tb.vvp
+endif
+
+run: $(SIM_BIN) $(foreach p,$(PROGS),$(EOUT)/$(p)/prog.hex)
 	@for p in $(PROGS); do \
 		echo "== $(EXPN) / $$p"; \
-		(cd $(EOUT)/$$p && vvp -n ../tb.vvp +hex=prog.hex $(SIMARGS)) \
-			| grep -v '^VCD info\|\$$finish called'; \
+		(cd $(EOUT)/$$p && $(SIM_CMD) +hex=prog.hex $(EXP_SIMARGS) $(SIMARGS)) \
+			| grep -v '^VCD info\|\$$finish called\|Verilog \$$finish'; \
 	done
+
+# interactive LLM on the RTL: the simulator's stdin/stdout is the UART
+chat: $(SIM_BIN) $(EOUT)/llm_chat/prog.hex
+	cd $(EOUT)/llm_chat && $(SIM_CMD) +hex=prog.hex +maxcycles=2000000000
 
 lint:
 	verilator --lint-only -Wall -Wno-fatal -Wno-DECLFILENAME $(EXP_DEFS) \
@@ -65,6 +100,14 @@ lint:
 else
 run lint:
 	$(error give an experiment, e.g. make $@ E=01)
+
+# no experiment: the host build of the chat (instant)
+chat: $(BUILD)/llm/llm_chat_host
+	@$<
+
+$(BUILD)/llm/llm_chat_host: common/sw/llm_chat/chat.c $(wildcard common/sw/llm/*.c common/sw/llm/*.h common/sw/llm/gen/*)
+	@mkdir -p $(BUILD)/llm
+	gcc -O2 -Wall -Icommon/sw -o $@ $<
 endif
 endif
 
@@ -80,8 +123,10 @@ else
 QELF := $(EOUT)/$(P)/prog.elf
 endif
 QCPU := $(if $(EXP_QEMU_CPU),$(EXP_QEMU_CPU),rv32)
+# interactive programs get no time limit
+QEMU_TIMEOUT := $(if $(filter llm_chat,$(P)),0,10)
 qemu: $(QELF)
-	timeout 10 qemu-system-riscv32 -machine virt -bios none -nographic -cpu $(QCPU) -kernel $<
+	timeout $(QEMU_TIMEOUT) qemu-system-riscv32 -machine virt -bios none -nographic -cpu $(QCPU) -kernel $<
 else
 qemu:
 	$(error give a program, e.g. make qemu P=hello)
@@ -106,6 +151,42 @@ compare:
 	done
 
 all: compare
+
+# ---- LLM model (common/sw/llm) --------------------------------------------
+# make llm-gen [LLM_STEPS=32]: fetch stories260K, export int8 + tables to
+# common/sw/llm/gen/, build the integer runtime for the host, measure its
+# accuracy against the float reference (numpy, == llama2.c run.c), and
+# write gen/expect.h, the bit-exact golden for target runs.
+LLM       := common/sw/llm
+LLM_GEN   := $(LLM)/gen
+LLM_B     := $(BUILD)/llm
+LLM_STEPS ?= 32
+LLM_HF    := https://huggingface.co/karpathy/tinyllamas/resolve/main/stories260K
+
+models/stories260K.bin models/tok512.bin:
+	@mkdir -p models
+	curl -sfL -o $@ $(LLM_HF)/$(notdir $@)
+
+llm-gen: models/stories260K.bin models/tok512.bin
+	@mkdir -p $(LLM_GEN) $(LLM_B)
+	python3 -I $(LLM)/tools/export.py export models/stories260K.bin models/tok512.bin $(LLM_GEN)
+	gcc -O2 -Wall -o $(LLM_B)/llm_host $(LLM)/llm.c $(LLM)/model_data.c $(LLM)/host/host_main.c
+	python3 -I $(LLM)/tools/export.py ref models/stories260K.bin models/tok512.bin 200 $(LLM_B)/ref.tokens > $(LLM_B)/ref.txt
+	$(LLM_B)/llm_host gen 200 $(LLM_B)/int.tokens > $(LLM_B)/int.txt
+	$(LLM_B)/llm_host forced $(LLM_B)/ref.tokens $(LLM_B)/forced.argmax
+	@echo "== float reference (200 positions)"; cat $(LLM_B)/ref.txt
+	@echo "== integer runtime, host build (200 positions)"; cat $(LLM_B)/int.txt
+	python3 -I $(LLM)/tools/export.py compare $(LLM_B)/ref.tokens $(LLM_B)/int.tokens $(LLM_B)/forced.argmax models/tok512.bin
+	@for t in "Once upon a time" "The dog" "Tom and Lily went to the park. They saw" "x y z 123 !?"; do \
+		py=$$(python3 -I $(LLM)/tools/export.py encode models/tok512.bin 512 "$$t"); \
+		c=$$($(LLM_B)/llm_host encode "$$t"); \
+		if [ "$$py" = "$$c" ]; then echo "encoder ok: \"$$t\" -> $$c"; \
+		else echo "ENCODER MISMATCH \"$$t\": python $$py, C $$c"; exit 1; fi; \
+	done
+	$(LLM_B)/llm_host expect $(LLM_STEPS) $(LLM_GEN)/expect.h
+	@cat $(LLM_GEN)/expect.h
+
+.PHONY: llm-gen
 
 # ---- scaffolding ---------------------------------------------------------
 new:

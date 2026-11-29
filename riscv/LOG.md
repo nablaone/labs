@@ -441,3 +441,144 @@ loads, chaining); decoupled vector issue, where the scalar pipeline keeps
 going while the unit works; scheduling the mac kernel (unroll or move the
 loads earlier) to get mac's cycle back; later steps of the tutorial
 (gshare, RAS).
+
+## 2026-11-29 — research: which LLM fits a Tang Nano 20K / ULX3S 85F
+
+The full plan is in docs/llm-plan.md. Findings:
+
+Board limits:
+Tang Nano 20K (GW2AR-18): 20,736 LUT4, about 103 KB BSRAM, 48 DSP, 8 MB
+SDRAM (32-bit, in package).
+ULX3S 85F (LFE5U-85F): about 84K LUT4, about 468 KB EBR, up to 156 DSP,
+32 MB SDRAM (16-bit, up to 166 MHz).
+
+Model: Karpathy's llama2.c tinyllamas, a Llama 2 architecture trained on
+TinyStories (MIT).
+stories260K: about 280 KB at int8, about 0.26M MACs/token plus
+attention. It fits the ULX3S entirely on chip and the Tang via SDRAM.
+This is the first target.
+stories15M: about 16 MB at int8, 15M MACs/token (60% in the classifier).
+ULX3S only, bandwidth-capped at about 7 tok/s.
+A custom-trained model of 2-3M parameters (vocab 4096) would suit the
+Tang.
+
+TFLM: there is no ready-made LLM, and no reference for a KV-cache
+transformer on TFLM. It can be done as a stateless single-step graph
+(KV cache in/out). Being integer-only suits our FPU-less core. Plan: an
+own C runtime (from runq.c) as the main track, TFLM int8 + custom kernels
+as the comparison track.
+
+Biggest issue found: no FPU. runq.c's softmax/RMSNorm/RoPE are fp32, and
+on soft-float the expf calls alone would cost about 10-20M cycles per
+token, against about 1M for the matmuls. Plan: integer-only first, Zfinx
+later as an experiment.
+
+Gaps to close first: bench RAM (64 KB, about 400 KB needed), a Verilator
+build (Icarus would take 10-40 s per token), make synth for ECP5/Gowin.
+
+## 2026-11-29 — [09] stories260K runs on our RTL, integer-only
+
+Decision: Track A (our own runtime from llama2.c), integer-only.
+Opcodes for the slow ops come in the next experiment.
+
+Setup: python3 + numpy added to the image (for the model export).
+models/ (gitignored) holds stories260K.bin and tok512.bin from
+huggingface karpathy/tinyllamas (MIT):
+sha256 b0a507e7ad0f626624f17112325e66691f9076d622e1d3274d103d00299f2696
+and 037cb335abb25d1fa9e8ecae30ed2a3a8ace9302862ebcdc05d51a6bbb10c312.
+llama2.c run.c was vendored (commit 350e04f) as the float reference.
+Config from the header: dim 64, hidden 172, 5 layers, 8 heads, 4 KV
+heads, vocab 512, seq 512, shared classifier, 264128 floats,
+max |w| = 4.43.
+
+References: run.c greedy (temperature 0) on the host, plus a numpy
+float32 reimplementation in tools/export.py. The two produce identical
+text over 120 positions.
+
+Integer runtime (common/sw/llm): Q16 residual, int8 matmuls (per-row
+weight scale as multiplier + shift, power-of-two activation scale),
+integer sqrt for RMSNorm, Q30 RoPE tables, exp via a 2^x table, sigmoid
+table, int8 KV cache with per-head shifts. The same C builds for host
+and target.
+Accuracy over 200 positions: teacher-forced top-1 agreement 96.5%
+(193/200). Free-running, identical for 61 tokens, then a different but
+coherent story.
+
+Bare metal: GCC emits memset/memcpy calls even with -ffreestanding (an
+"= {0}" array initializer), so main.c provides them.
+QEMU: the story prints and the token hash matches the host golden.
+
+Common changes:
+The RAM size is a parameter: link.ld uses
+LENGTH = DEFINED(__ram_size) ? __ram_size : 64K, rules pass --defsym
+and pad the hex to RAM_KB, and soc_h.v takes `RAM_KB (default 64) with
+range-checked address decoding.
+New exp.mk knobs: EXP_RAM_KB, EXP_SIM (icarus | verilator), EXP_SIMARGS.
+SIM=verilator: verilator --binary --timing on the same testbench and
+bench, unchanged. It builds in about 2 s and runs at about 2.6M
+cycles/s, about 50x faster than Icarus. Cross-checked on hello, vtest
+and dot8_rvv: the CPU counters are identical (bench counter off by one
+at time 0).
+make llm-gen does fetch, export, host build, reference, compare and
+expect.h.
+
+Results on RTL (exp 09 = the 08 core, 1 MB RAM, Verilator), 32
+positions:
+3.29M cycles/token, CPI 1.05, hash matches the host golden.
+That's about 15 tok/s at 50 MHz.
+matmul 72%, attention 17%, quantize 7%, rmsnorm + ffn nonlinearity +
+rope about 3%.
+Footprint about 400 KB.
+
+Lesson: profile before adding opcodes. With table-based exp and sigmoid,
+the "slow" nonlinear ops are 3% at 32 positions. The matmul (plain C,
+about 9 cycles/MAC) is 72%, so the RVV kernel (3.5 cycles/MAC) is the
+first lever. Attention grows with position and becomes the second.
+
+## 2026-11-29 — [09] interactive: prompt from stdin, story to stdout
+
+The batch llm program has its prompt compiled in (encoded on the host).
+New: common/sw/llm_chat reads the prompt from the UART and encodes it on
+the target.
+
+What it took:
+llm_encode() in C: llama2.c encode() with byte-wise lookups, the same
+algorithm as export.py. Merge priority comes from SCORE_RANK (the dense
+rank of the float scores, since only their order matters and the target
+has no floats). Checked against Python on 4 prompts in make llm-gen.
+A UART RX in soc_h.v, at 16550 register positions like QEMU virt: RBR
+read = $fgetc(stdin) (works in both Icarus and Verilator, blocking, EOF
+reads as 0x04), and LSR at 0x10000005 = 0x61. The core's byte load from
+0x10000005 arrives on lane 1 of the word, which is why the bench
+returns 0x61 << 8.
+make chat (host), make chat E=09 (RTL), make qemu E=09 P=llm_chat.
+Docker now always gets -i, plus -t when stdin is a terminal, so stdin
+reaches the simulator. QEMU has no time limit for llm_chat.
+memset/memcpy moved from main.c into llm.c (riscv only), so both
+programs have them.
+
+Gotcha: a piped prompt into QEMU hangs after the story. A UART has no
+EOF; QEMU just stops delivering bytes. Interactively, Ctrl-D in QEMU's
+raw-mode terminal is the byte 0x04, which the chat takes as quit. When
+piping, append \004.
+
+Results: the "The dog" story is identical on the host and on QEMU. The
+chat on QEMU runs 128 positions at 3.25M cycles/token (QEMU's rdcycle is
+not real cycles; the RTL number is the reference).
+
+RTL chat (make chat E=09, prompt "Lily" piped in): the same story as QEMU
+and the host. 128 positions at 4.7M cycles/token (32 positions: 3.3M, so
+attention grows with position). 602M cycles, about 4 minutes in
+Verilator.
+
+Two bench bugs found by that run:
+The tb printed "predicted ok 13%". nbPredictOk*100 overflowed 32-bit
+integers at 61M branches. 09's tb now computes it in real arithmetic.
+06-08 never get near that many branches, so their committed tbs stay as
+they are.
+Verilator warned INITIALDLY: it runs "reset_n <= 1" in an initial block
+as a blocking assignment, which brings back the reset race we fixed for
+Icarus. That was the cause of the off-by-one bench counter between the
+two simulators. soc_h.v now releases reset from a clocked register on
+the same (4th) edge. Icarus numbers are unchanged, and Verilator now
+matches them exactly, bench counter included (hello 459, dot8_rvv 39276).

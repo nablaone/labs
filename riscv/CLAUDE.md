@@ -87,6 +87,19 @@ Conventions:
   on QEMU before trusting them against the RTL. After a new RTL feature
   passes, mutation-test it (inject plausible bugs and check the test
   fails).
+- LLM work (docs/llm-plan.md): `common/sw/llm` is an integer-only
+  llama2.c runtime for stories260K. `make llm-gen` fetches the model into
+  `models/` (gitignored), exports `common/sw/llm/gen/` (gitignored),
+  builds the host golden and measures accuracy against the float
+  reference. Keep it integer-only (no FPU yet) and bit-exact between host,
+  QEMU and RTL. Weights must not be committed. `common/sw/llm_chat` is
+  the interactive version (`make chat`, `make chat E=09`,
+  `make qemu E=09 P=llm_chat`): the UART RX in soc_h.v reads the
+  simulator's stdin. It is never in EXP_PROGS, so make run/compare never
+  wait for input.
+- exp.mk knobs: `EXP_RAM_KB` (bench RAM and link size, default 64),
+  `EXP_SIM` (icarus | verilator; `SIM=` overrides), `EXP_SIMARGS`,
+  `EXP_BENCH`. Long runs (the LLM) need Verilator.
 - RVV programs must set mstatus.VS first (`exp/05-quark-rvv/sw/rt/rvv.h`)
   for QEMU; it's a harmless no-op on Quark.
 - It's a learning project. Explain the hardware reasoning in comments and

@@ -1,9 +1,11 @@
 /* One RAM region at 0x80000000, the address QEMU virt loads -kernel to
- * with -bios none. The Verilog testbench maps its RAM to the same place. */
+ * with -bios none. The Verilog testbench maps its RAM to the same place.
+ * Size: 64 KB unless the build passes --defsym=__ram_size=<bytes>
+ * (EXP_RAM_KB in an experiment's exp.mk). */
 OUTPUT_ARCH(riscv)
 ENTRY(_start)
 
-MEMORY { RAM (rwx) : ORIGIN = 0x80000000, LENGTH = 64K }
+MEMORY { RAM (rwx) : ORIGIN = 0x80000000, LENGTH = DEFINED(__ram_size) ? __ram_size : 64K }
 
 SECTIONS
 {
