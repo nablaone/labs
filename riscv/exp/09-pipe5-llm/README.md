@@ -42,3 +42,9 @@ per MAC in dot8_rvv) should come first, worth about 2x. Then custom
 opcodes for attention and quantize. The nonlinear ops (exp, sigmoid,
 rsqrt) are only a few percent at this context length, but they grow
 with position (exp is per score).
+
+Note (2026-11-29, exp 10): the int8 arrays in common/sw/llm became word
+aligned (dot4 loads 4 bytes). That moved this experiment's llm run from
+105,472,675 to 105,515,028 cycles (+0.04%), with the same token hash.
+It is the same code with a different data layout and slightly different
+instruction selection for the aligned buffers.

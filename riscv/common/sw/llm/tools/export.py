@@ -184,7 +184,9 @@ def c_array(ctype, name, a, per_line=16):
     lines = []
     for i in range(0, len(a), per_line):
         lines.append("  " + ", ".join(str(int(v)) for v in a[i:i + per_line]) + ",")
-    return "const %s %s[%d] = {\n%s\n};\n" % (ctype, name, len(a), "\n".join(lines))
+    # word aligned: dot4 loads int8 data 4 bytes at a time
+    return "const %s %s[%d] __attribute__((aligned(4))) = {\n%s\n};\n" % (
+        ctype, name, len(a), "\n".join(lines))
 
 
 def export(model, tokfile, outdir, ctx, prompt):

@@ -100,6 +100,12 @@ Conventions:
 - Profiling: `make prof E=09 P=llm` (common/sim/prof.v hooked at the
   retire point, report by common/tools/profile.py). Profile before adding
   opcodes; current findings are in docs/profile-exp09.md.
+- Inference opcodes (exp 10+): dot4 and mulsr, semantics and C reference
+  in `common/sw/rt/xops.h`, tests in `common/sw/xtest`. LLM build
+  variants: `llm` (plain), `llm_sw` (LLM_FAST_SHR, same golden), `llm_x`
+  (LLM_XOPS, golden gen/expect_x.h). A new opcode gets a C reference in a
+  header first; the host build uses that reference, so host == target
+  stays bit-exact.
 - exp.mk knobs: `EXP_RAM_KB` (bench RAM and link size, default 64),
   `EXP_SIM` (icarus | verilator; `SIM=` overrides), `EXP_SIMARGS`,
   `EXP_BENCH`. Long runs (the LLM) need Verilator.

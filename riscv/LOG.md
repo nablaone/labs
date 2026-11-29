@@ -618,3 +618,50 @@ MACs instead of 8 per MAC) is worth about -36%.
 A third of the time is a software artefact (64-bit shifts through
 libgcc), so fix it in C before building hardware for it.
 The "slow" nonlinear ops are 1.5-3%. Opcodes for them don't pay yet.
+
+## 2026-11-29 — [10] inference opcodes dot4 and mulsr
+
+Both opcodes were chosen from the exp 09 profile. Semantics and C
+reference are in common/sw/rt/xops.h.
+dot4 rd, rs1, rs2 (custom-0, funct3=001): rd += sum of 4 x s8*s8.
+mulsr rd, rs1, rs2, rs3 (custom-1, R4): rd = low 32 bits of
+round((int64) rs1*rs2 >> rs3), with rs3 a signed shift. That is my C
+shr(a*b, s) exactly, so requantization stays bit-exact.
+
+Hardware (exp 10, from 09):
+dot4: four 8x8 multipliers plus an adder tree in E, with the
+accumulator via the third read port.
+mulsr: the Zmmul multiplier in signed mode plus a 64-bit rounding
+barrel shifter in E.
+The third read port became "operand 3" (r3Id: rs3 for mulsr, rd for
+mac/dot4) for the read, both forwarding paths and the load-use check.
+writesRd excludes unknown custom-0/1 ops.
+
+Software, three variants of common/sw/llm:
+llm: unchanged.
+llm_sw: inline 64-bit shifts. The same tokens as llm, verified on the
+host over 200 positions.
+llm_x: dot4 + mulsr. p.v rounds per term to stay 32-bit, so it has its
+own golden, gen/expect_x.h. 97.0% teacher-forced agreement (default
+96.5%).
+make llm-gen builds and checks all three host variants.
+
+Tests: xtest (1903 checks against the C reference, including hazards on
+each operand). mactest and vtest still pass. Mutation check: all six
+mutations caught. The rs3 load-use one was caught only by its dedicated
+check (1 failure).
+
+Results, cycles per token:
+32 positions: llm 3.29M, llm_sw 2.84M, llm_x 0.912M.
+128 positions: llm 4.71M, llm_sw 3.73M, llm_x 1.20M.
+So the opcodes make it 3.9x faster on a full story, and the software
+shift fix alone is worth 21%. All hashes match the host golden.
+
+New hotspots (llm_x, 128 positions): the dot4 matmul loop is about 48%
+(lw lw dot4 stalls one cycle on load-use, and the loop overhead equals
+the work), attention p.v about 16%, quantize about 9%, exp about 5%.
+
+Result change in an older experiment: the int8 arrays are now word
+aligned (dot4 needs it). Exp 09's llm went from 105,472,675 to
+105,515,028 cycles (+0.04%) with the same hash. make compare otherwise
+unchanged (01-09).

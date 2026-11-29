@@ -184,6 +184,8 @@ llm-gen: models/stories260K.bin models/tok512.bin
 	@mkdir -p $(LLM_GEN) $(LLM_B)
 	python3 -I $(LLM)/tools/export.py export models/stories260K.bin models/tok512.bin $(LLM_GEN)
 	gcc -O2 -Wall -o $(LLM_B)/llm_host $(LLM)/llm.c $(LLM)/model_data.c $(LLM)/host/host_main.c
+	gcc -O2 -Wall -DLLM_FAST_SHR -o $(LLM_B)/llm_host_sw $(LLM)/llm.c $(LLM)/model_data.c $(LLM)/host/host_main.c
+	gcc -O2 -Wall -DLLM_FAST_SHR -DLLM_XOPS -I$(RT) -o $(LLM_B)/llm_host_x $(LLM)/llm.c $(LLM)/model_data.c $(LLM)/host/host_main.c
 	python3 -I $(LLM)/tools/export.py ref models/stories260K.bin models/tok512.bin 200 $(LLM_B)/ref.tokens > $(LLM_B)/ref.txt
 	$(LLM_B)/llm_host gen 200 $(LLM_B)/int.tokens > $(LLM_B)/int.txt
 	$(LLM_B)/llm_host forced $(LLM_B)/ref.tokens $(LLM_B)/forced.argmax
@@ -198,6 +200,16 @@ llm-gen: models/stories260K.bin models/tok512.bin
 	done
 	$(LLM_B)/llm_host expect $(LLM_STEPS) $(LLM_GEN)/expect.h
 	@cat $(LLM_GEN)/expect.h
+	@echo "== variant LLM_FAST_SHR (must be identical to the default)"
+	$(LLM_B)/llm_host_sw gen 200 $(LLM_B)/sw.tokens > /dev/null
+	cmp $(LLM_B)/int.tokens $(LLM_B)/sw.tokens && echo "llm_sw: identical tokens"
+	@echo "== variant LLM_XOPS (dot4 + mulsr reference semantics)"
+	$(LLM_B)/llm_host_x gen 200 $(LLM_B)/x.tokens > $(LLM_B)/x.txt
+	$(LLM_B)/llm_host_x forced $(LLM_B)/ref.tokens $(LLM_B)/x.forced
+	@cat $(LLM_B)/x.txt
+	python3 -I $(LLM)/tools/export.py compare $(LLM_B)/ref.tokens $(LLM_B)/x.tokens $(LLM_B)/x.forced models/tok512.bin
+	$(LLM_B)/llm_host_x expect $(LLM_STEPS) $(LLM_GEN)/expect_x.h
+	@cat $(LLM_GEN)/expect_x.h
 
 .PHONY: llm-gen
 

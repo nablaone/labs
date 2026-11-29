@@ -9,7 +9,20 @@
 //   KV    int8 per (layer, pos, kv head) with a power-of-two shift
 //
 // Matmul:  out_Q16[r] = (sum_c a[c] * W[r][c]) * M[r] >> (E[r] - s)
+//
+// Build variants (all bit-exact between host and target):
+//   default        experiment 09's code
+//   LLM_FAST_SHR   64-bit shifts inlined via 32-bit halves instead of the
+//                  non-inlined shr() + libgcc __ashldi3/__ashrdi3. Same
+//                  results as the default.
+//   LLM_XOPS       uses the lab's dot4 and mulsr instructions
+//                  (common/sw/rt/xops.h; C reference on the host). Same
+//                  results except attention p.v, which rounds per term to
+//                  stay in 32 bits, so it has its own golden.
 #include "llm.h"
+#ifdef LLM_XOPS
+#include "xops.h"
+#endif
 
 uint32_t llm_prof[P_N];
 const char *const llm_prof_name[P_N] = {"matmul", "attention", "rmsnorm", "rope", "ffn-nonlin", "quantize"};
@@ -25,12 +38,46 @@ static inline uint32_t now(void) { return 0; }
 // ---------------------------------------------------------------- helpers
 
 // v * 2^-s with round-half-up; s < 0 shifts left
+#ifndef LLM_FAST_SHR
 static inline int64_t shr(int64_t v, int s)
 {
     if (s <= 0) return v << -s;
     if (s >= 63) return 0;
     return (v + ((int64_t)1 << (s - 1))) >> s;
 }
+#else
+// Same function, written so that RV32 never calls libgcc: a 64-bit value
+// is two 32-bit halves, and a variable shift is a few 32-bit shifts.
+#define LLM_INLINE static inline __attribute__((always_inline))
+LLM_INLINE int64_t sll64(int64_t v, unsigned n)
+{
+    uint32_t lo = (uint32_t)v, hi = (uint32_t)((uint64_t)v >> 32);
+    if (n >= 32) { hi = lo << (n - 32); lo = 0; }
+    else if (n) { hi = (hi << n) | (lo >> (32 - n)); lo <<= n; }
+    return (int64_t)(((uint64_t)hi << 32) | lo);
+}
+LLM_INLINE int64_t sra64(int64_t v, unsigned n)
+{
+    uint32_t lo = (uint32_t)v;
+    int32_t hi = (int32_t)((uint64_t)v >> 32);
+    if (n >= 32) { lo = (uint32_t)(hi >> (n - 32)); hi = hi >> 31; }
+    else if (n) { lo = (lo >> n) | ((uint32_t)hi << (32 - n)); hi >>= n; }
+    return (int64_t)(((uint64_t)(uint32_t)hi << 32) | lo);
+}
+LLM_INLINE int64_t shr(int64_t v, int s)
+{
+    if (s <= 0) return sll64(v, (unsigned)-s);
+    if (s >= 63) return 0;
+    return sra64(v + sll64(1, (unsigned)(s - 1)), (unsigned)s);
+}
+#endif
+
+// requantize: (a * b) * 2^-s, rounded, low 32 bits
+#ifdef LLM_XOPS
+#define RQ(a, b, s) mulsr((a), (b), (s))
+#else
+#define RQ(a, b, s) ((int32_t)shr((int64_t)(a) * (b), (s)))
+#endif
 
 static inline int bitlen(uint32_t m) { int b = 0; while (m) { b++; m >>= 1; } return b; }
 
@@ -43,7 +90,7 @@ static int quant(int8_t *a, const int32_t *v, int n)
     uint32_t m = 0;
     for (int i = 0; i < n; i++) { uint32_t x = v[i] < 0 ? -(uint32_t)v[i] : (uint32_t)v[i]; if (x > m) m = x; }
     int s = m ? bitlen(m) - 7 : 0;
-    for (int i = 0; i < n; i++) a[i] = sat8(shr(v[i], s));
+    for (int i = 0; i < n; i++) a[i] = sat8(RQ(v[i], 1, s));
     PROF_END(P_QUANT);
     return s;
 }
@@ -69,8 +116,14 @@ static void matmul(int32_t *out, const int8_t *a, int s, const int8_t *W,
     for (int r = 0; r < rows; r++) {
         const int8_t *w = W + r * cols;
         int32_t acc = 0;
+#ifdef LLM_XOPS
+        // 4 MACs per instruction; a and w are 4-byte aligned, cols % 4 == 0
+        for (int c = 0; c < cols; c += 4)
+            acc = dot4(acc, *(const uint32_t *)(a + c), *(const uint32_t *)(w + c));
+#else
         for (int c = 0; c < cols; c++) acc += a[c] * w[c];
-        out[r] = (int32_t)shr((int64_t)acc * M[r], E[r] - s);
+#endif
+        out[r] = RQ(acc, M[r], E[r] - s);
     }
     PROF_END(P_MATMUL);
 }
@@ -123,15 +176,17 @@ static int32_t sigmoid_q16(int32_t x)
 
 static int32_t x[DIM], xb[DIM], q[DIM], kq[KVD], vq[KVD], hb[HID], hb2[HID], logits[LLM_VOCAB];
 static int32_t att[LLM_CTX];
-static int8_t act[HID];
-static int8_t kcache[LLM_N_LAYERS][LLM_CTX][KVD], vcache[LLM_N_LAYERS][LLM_CTX][KVD];
+// int8 buffers are word aligned so dot4 can load them 4 bytes at a time
+static int8_t act[HID] __attribute__((aligned(4)));
+static int8_t kcache[LLM_N_LAYERS][LLM_CTX][KVD] __attribute__((aligned(4)));
+static int8_t vcache[LLM_N_LAYERS][LLM_CTX][KVD] __attribute__((aligned(4)));
 static int8_t kshift[LLM_N_LAYERS][LLM_CTX][NKV], vshift[LLM_N_LAYERS][LLM_CTX][NKV];
 
 int llm_forward(int token, int pos)
 {
     // embedding row -> Q16: e * M * 2^-E * 2^16
     for (int i = 0; i < DIM; i++)
-        x[i] = (int32_t)shr((int64_t)W_emb[token * DIM + i] * M_emb[token], E_emb[token] - 16);
+        x[i] = RQ(W_emb[token * DIM + i], M_emb[token], E_emb[token] - 16);
 
     for (int l = 0; l < LLM_N_LAYERS; l++) {
         rmsnorm(xb, x, G_rms_att + l * DIM, DIM);
@@ -166,22 +221,39 @@ int llm_forward(int token, int pos)
             int kv_mul = LLM_N_HEADS / NKV;
             for (int h = 0; h < LLM_N_HEADS; h++) {
                 int kh = h / kv_mul;
-                int8_t qa[HS];
+                int8_t qa[HS] __attribute__((aligned(4)));
                 int sq = quant(qa, &q[h * HS], HS);
                 int32_t mx = INT32_MIN;
                 for (int t = 0; t <= pos; t++) {
                     const int8_t *k = &kcache[l][t][kh * HS];
                     int32_t dot = 0;
+#ifdef LLM_XOPS
+                    for (int i = 0; i < HS; i += 4)
+                        dot = dot4(dot, *(const uint32_t *)(qa + i), *(const uint32_t *)(k + i));
+#else
                     for (int i = 0; i < HS; i++) dot += qa[i] * k[i];
+#endif
                     // real = dot * 2^(sq+sk) / 2^32 / sqrt(hs); Q16 = that * 2^16
-                    int32_t sc = (int32_t)shr((int64_t)dot * LLM_INV_SQRT_HS_Q30,
-                                              30 + 16 - sq - kshift[l][t][kh]);
+                    int32_t sc = RQ(dot, LLM_INV_SQRT_HS_Q30, 30 + 16 - sq - kshift[l][t][kh]);
                     att[t] = sc;
                     if (sc > mx) mx = sc;
                 }
                 int64_t sum = 0;
                 for (int t = 0; t <= pos; t++) { att[t] = exp_q16(att[t] - mx); sum += att[t]; }
                 int64_t inv = ((int64_t)1 << 32) / sum;                // Q16
+#ifdef LLM_XOPS
+                // per-term rounding: each term is round(p * v * 2^sv / 2^16),
+                // so the sum stays in 32 bits (sum >= 65536, so inv fits too)
+                int32_t o[HS];
+                for (int i = 0; i < HS; i++) o[i] = 0;
+                for (int t = 0; t <= pos; t++) {
+                    int32_t p = mulsr(att[t], (int32_t)inv, 16);       // Q16 probability
+                    const int8_t *v = &vcache[l][t][kh * HS];
+                    int sv = vshift[l][t][kh];
+                    for (int i = 0; i < HS; i++) o[i] += mulsr(p, v[i], 16 - sv);
+                }
+                for (int i = 0; i < HS; i++) xb[h * HS + i] = o[i];
+#else
                 int64_t o[HS] = {0};
                 for (int t = 0; t <= pos; t++) {
                     int32_t p = (int32_t)shr(att[t] * inv, 16);         // Q16 probability
@@ -190,6 +262,7 @@ int llm_forward(int token, int pos)
                     for (int i = 0; i < HS; i++) o[i] += shr((int64_t)p * v[i], -sv);
                 }
                 for (int i = 0; i < HS; i++) xb[h * HS + i] = (int32_t)shr(o[i], 16);
+#endif
             }
             PROF_END(P_ATTN);
         }
@@ -205,8 +278,13 @@ int llm_forward(int token, int pos)
         {   // SwiGLU: silu(h1) * h3
             PROF_BEGIN;
             for (int i = 0; i < HID; i++) {
+#ifdef LLM_XOPS
+                int32_t g = mulsr(hb[i], sigmoid_q16(hb[i]), 16);
+                hb[i] = mulsr(g, hb2[i], 16);
+#else
                 int64_t g = shr((int64_t)hb[i] * sigmoid_q16(hb[i]), 16);
                 hb[i] = (int32_t)shr(g * hb2[i], 16);
+#endif
             }
             PROF_END(P_FFN);
         }

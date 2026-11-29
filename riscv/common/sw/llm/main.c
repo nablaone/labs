@@ -3,7 +3,10 @@
 // run (gen/expect.h), and print a per-kernel cycle profile.
 #include "lib.h"
 #include "llm.h"
-#include "gen/expect.h"
+#ifndef LLM_EXPECT
+#define LLM_EXPECT "gen/expect.h"
+#endif
+#include LLM_EXPECT
 
 static void putdec(uint32_t v)
 {
