@@ -30,12 +30,25 @@
  * "on" brings it back. A global brightness (0-255) scales everything
  * at send time -- these LEDs are blinding at full power, and it keeps
  * current draw low (~60 mA per LED at full white).
+ *
+ * An LED can also blink. The LEDs have no blink feature of their own
+ * (they just show the last colour sent), so a timer here re-sends the
+ * frame every LEDS_BLINK_HALF_MS with blinking LEDs alternately lit and
+ * dark. All blinking LEDs share that one timer, so they flash in step
+ * -- which is what a real signal head does too (see semafor.h).
  */
 
 typedef struct {
 	bool on;
+	bool blink;     /* only matters while on */
 	uint8_t r, g, b;
 } led_state_t;
+
+/* Blink half period: lit for this long, then dark for this long, i.e.
+ * 1 Hz. PKP's operating rules (Ie-1) only say "migające" (flashing);
+ * the rate is a technical-standard detail, and ~1 Hz is what PKP
+ * signals look like in practice. */
+#define LEDS_BLINK_HALF_MS 500
 
 /* Index meaning "every LED" for leds_set_on()/leds_set_color(). */
 #define LEDS_ALL 0xff
@@ -47,8 +60,15 @@ void leds_init(void);
 /* Each setter updates the chain immediately and calls the change
  * callback. Return false on a bad index. */
 bool leds_set_on(uint8_t index, bool on);
-bool leds_set_color(uint8_t index, uint8_t r, uint8_t g, uint8_t b); /* also turns it on */
+bool leds_set_color(uint8_t index, uint8_t r, uint8_t g, uint8_t b); /* also turns it on, steady */
+bool leds_set_blink(uint8_t index, bool blink);
 void leds_set_brightness(uint8_t brightness);
+
+/* Sets LEDs 0..n-1 from states[] in one go: one frame on the wire and
+ * one change callback, so a multi-LED pattern (a signal aspect) appears
+ * at once instead of LED by LED. Restarts the blink phase in its lit
+ * half, so a new flashing aspect shows up immediately. */
+void leds_set_states(const led_state_t *states, uint8_t n);
 
 /* Snapshot of the current state. */
 uint8_t leds_count(void);

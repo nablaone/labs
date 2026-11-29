@@ -1,8 +1,12 @@
 # Addressable LEDs (wiring test)
 
-5 mm through-hole addressable LEDs (WS2812D-F5 / PL9823): they look like
-ordinary LEDs but have four legs and a controller chip inside. One GPIO
-drives the whole chain. For now they're switched from the CLI and the
+Currently wired: a **WS2812B strip with 4 LEDs** (`LEDS_COUNT` in
+`main/node_config.h`). A strip has three pads at each end: 5V, GND and
+DIN at the input end (the arrows on the strip point away from it), DOUT
+at the other end. Everything below also applies to 5 mm through-hole
+addressable LEDs (WS2812D-F5 / PL9823). They look like ordinary LEDs
+but have four legs and a controller chip inside. One GPIO drives the
+whole chain. For now they're switched from the CLI and the
 web page. Later they'll show turnout positions. The firmware is in
 `main/leds.c`, and the chain's mechanics and bit timing are explained in
 `main/leds.h`.
@@ -38,7 +42,7 @@ each LED: 100 nF ceramic between legs 2 and 3, close to the LED
 - 5V and GND go to every LED **in parallel**. Only the data line is
   daisy-chained, DOUT → DIN.
 - 5V comes from the Super Mini's **5V pin** (USB), which is fine for a
-  handful of LEDs at the default brightness (40/255). Full white is
+  handful of LEDs at the default brightness (20/255). Full white is
   about 60 mA per LED.
 - The 330 Ω resistor on the data line damps ringing and protects GPIO5
   if a wire touches the wrong leg.
@@ -55,10 +59,10 @@ each LED: 100 nF ceramic between legs 2 and 3, close to the LED
    compares them, so you don't need a scope:
 
    ```
-   sent 192 bits on GPIO5, captured 192 on GPIO6
-     high:  0.4 us x96  0.9 us x96
-     low :  0.4 us x95  0.9 us x96
-   OK: all 192 bits match, the data leaves GPIO5 correctly
+   sent 96 bits on GPIO5, captured 96 on GPIO6
+     high:  0.4 us x48  0.9 us x48
+     low :  0.4 us x47  0.9 us x48
+   OK: all 96 bits match, the data leaves GPIO5 correctly
    ```
 
    "Nothing arrived" means the jumper is missing or GPIO5 isn't
@@ -83,14 +87,17 @@ led                       show state
 led <n|all> on|off        colour is kept while off
 led <n|all> <colour>      red green blue white yellow orange cyan magenta
 led <n|all> <r> <g> <b>   0-255 each
-led bright <0-255>        global brightness
+led <n|all> blink|steady  flash at 1 Hz, all blinking LEDs in step
+led bright <0-255>        global brightness (default 20)
 led order grb|rgb
 led test
 led probe                 loopback self-test, jumper GPIO5 -> GPIO6
+led sem [<aspect>|demo]   PKP signal aspects, see semafor.md
 ```
 
 Web page (`make web`, then **Connect**): the **LEDs** panel has one
 bulb per LED. Click a bulb to switch it on or off, and use the colour
-box under it to set its colour. There's also a brightness slider and
-all on / all off. The page follows CLI changes live. Without a
+box under it to set its colour. There's also a brightness slider,
+all on / all off, and a row of PKP signal aspect buttons
+([semafor.md](semafor.md)). The page follows CLI changes live. Without a
 connection the panel works as an offline preview.

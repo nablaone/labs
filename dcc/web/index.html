@@ -73,6 +73,14 @@ main {
   border: 2px solid var(--border); background: var(--bg);
 }
 .led .bulb.on { border-color: transparent; box-shadow: 0 0 12px var(--glow); background: var(--glow); }
+/* Blinking LEDs go dark in the "off" half of the page's 1 Hz blink --
+ * one class on <body> for all of them, so they flash in step like the
+ * real ones (the page's phase isn't synced to the ESP's, though). */
+body.blink-dark .led .bulb.on.blink { box-shadow: none; background: var(--bg); border-color: var(--glow); }
+.sem { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 12px 12px; }
+.sem button { min-width: 48px; font-family: var(--mono); font-size: 12.5px; }
+.sem .label { color: var(--muted); font-size: 12px; margin-right: 4px; }
+#sem-meaning { width: 100%; color: var(--muted); font-size: 12.5px; min-height: 1.4em; }
 .led .idx { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .led input[type=color], .tools input[type=color] { width: 34px; height: 22px; padding: 0; border: 1px solid var(--border); border-radius: 4px; background: none; cursor: pointer; }
 .tools input[type=range] { width: 120px; }
@@ -125,13 +133,17 @@ label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; wh
     <h2>LEDs
       <span class="tools">
         <span id="leds-mode" class="mono" style="color: var(--muted)">offline preview</span>
-        <label>brightness <input type="range" id="leds-bright" min="0" max="255" value="40"> <span id="leds-bright-val" class="mono">40</span></label>
+        <label>brightness <input type="range" id="leds-bright" min="0" max="255" value="20"> <span id="leds-bright-val" class="mono">20</span></label>
         <label>all <input type="color" id="leds-all-color" value="#ffffff"></label>
         <button id="leds-all-on">All on</button>
         <button id="leds-all-off">All off</button>
       </span>
     </h2>
     <div class="leds" id="leds"></div>
+    <div class="sem" id="sem">
+      <span class="label">PKP signal (led sem):</span>
+      <div id="sem-meaning"></div>
+    </div>
   </section>
   <section>
     <h2>Current state</h2>
@@ -715,10 +727,39 @@ function onDisconnected() {
 // ---------------------------------------------------------------------------
 
 const LED_ALL = 0xff;
-const OP_ON = 1, OP_COLOR = 2, OP_BRIGHT = 3;
+const OP_ON = 1, OP_COLOR = 2, OP_BRIGHT = 3, OP_ASPECT = 4, OP_BLINK = 5;
+
+// PKP signal aspects, in the firmware's order: the index is the aspect
+// number in the BLE protocol. Must match the table in main/semafor.c
+// (meanings are shown as button tooltips; details in docs/semafor.md).
+const ASPECTS = [
+  ["S1", "Stop"],
+  ["S2", "Vmax; next signal: Vmax"],
+  ["S3", "Vmax; next signal: max 100 km/h (or two block sections clear)"],
+  ["S4", "Vmax; next signal: 40 or 60 km/h"],
+  ["S5", "Vmax; next signal: Stop"],
+  ["S6", "100 km/h; next signal: Vmax"],
+  ["S7", "100 km/h; next signal: 100 km/h"],
+  ["S8", "100 km/h; next signal: 40 or 60 km/h"],
+  ["S9", "100 km/h; next signal: Stop"],
+  ["S10", "40 km/h; next signal: Vmax"],
+  ["S10a", "60 km/h; next signal: Vmax"],
+  ["S11", "40 km/h; next signal: 100 km/h"],
+  ["S11a", "60 km/h; next signal: 100 km/h"],
+  ["S12", "40 km/h; next signal: 40 or 60 km/h"],
+  ["S12a", "60 km/h; next signal: 40 or 60 km/h"],
+  ["S13", "40 km/h; next signal: Stop"],
+  ["S13a", "60 km/h; next signal: Stop"],
+  ["Sz", "Substitute: pass the red signal at max 40 km/h, no written order"],
+  ["off", "Dark (unlit signal: treat as Stop)"],
+];
+const NO_ASPECT = 0xff;
 
 let ledsChar = null;
-let ledState = { brightness: 40, leds: Array.from({ length: 8 }, () => ({ on: false, r: 255, g: 255, b: 255 })) };
+// Offline preview only: once connected, the count comes from the ESP
+// (LEDS_COUNT in main/node_config.h, first byte of the characteristic).
+const LEDS_PREVIEW_COUNT = 4;
+let ledState = { brightness: 20, aspect: NO_ASPECT, leds: Array.from({ length: LEDS_PREVIEW_COUNT }, () => ({ on: false, blink: false, r: 255, g: 255, b: 255 })) };
 
 const toHex = (l) => "#" + [l.r, l.g, l.b].map((v) => v.toString(16).padStart(2, "0")).join("");
 const fromHex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
@@ -744,6 +785,7 @@ function renderLeds() {
     const d = box.children[i];
     const bulb = d.querySelector(".bulb");
     bulb.classList.toggle("on", l.on);
+    bulb.classList.toggle("blink", l.blink);
     bulb.style.setProperty("--glow", toHex(l));
     const input = d.querySelector("input");
     if (document.activeElement !== input) input.value = toHex(l);
@@ -752,40 +794,115 @@ function renderLeds() {
   if (document.activeElement !== slider) slider.value = ledState.brightness;
   document.getElementById("leds-bright-val").textContent = ledState.brightness;
   document.getElementById("leds-mode").textContent = ledsChar ? "live" : "offline preview";
+  renderAspects();
 }
+
+// One button per aspect, built once. Aspects need the firmware's table
+// to light the right lamps, so they only work while connected.
+function renderAspects() {
+  const box = document.getElementById("sem");
+  if (!box.querySelector("button")) {
+    const meaning = document.getElementById("sem-meaning");
+    ASPECTS.forEach(([name, text], i) => {
+      const b = document.createElement("button");
+      b.textContent = name;
+      b.title = text;
+      b.addEventListener("click", () => ledCommand([OP_ASPECT, i]));
+      box.insertBefore(b, meaning);
+    });
+  }
+  box.querySelectorAll("button").forEach((b, i) => {
+    b.disabled = !ledsChar;
+    b.title = ledsChar ? ASPECTS[i][1] : "connect to the ESP first";
+    b.classList.toggle("primary", i === ledState.aspect);
+  });
+  const a = ASPECTS[ledState.aspect];
+  document.getElementById("sem-meaning").textContent =
+    !ledsChar ? "" : a ? `${a[0]}: ${a[1]}` : "custom pattern (no PKP aspect)";
+}
+
+// The page-wide blink phase for blinking bulbs (see the CSS).
+setInterval(() => document.body.classList.toggle("blink-dark"), 500);
 
 // Mirrors what the firmware does with each command.
 function applyLocal(cmd) {
   const [op, idx] = cmd;
-  const targets = idx === LED_ALL ? ledState.leds : [ledState.leds[idx]];
+  const targets = op === OP_ASPECT || op === OP_BRIGHT ? [] : idx === LED_ALL ? ledState.leds : [ledState.leds[idx]];
   if (op === OP_ON) for (const l of targets) l.on = !!cmd[2];
-  if (op === OP_COLOR) for (const l of targets) Object.assign(l, { on: true, r: cmd[2], g: cmd[3], b: cmd[4] });
+  if (op === OP_COLOR) for (const l of targets) Object.assign(l, { on: true, blink: false, r: cmd[2], g: cmd[3], b: cmd[4] });
+  if (op === OP_BLINK) for (const l of targets) l.blink = !!cmd[2];
+  // OP_ASPECT: nothing to do locally; the re-read brings the lamps.
   if (op === OP_BRIGHT) ledState.brightness = cmd[1];
 }
 
-// Web Bluetooth allows one GATT operation at a time, so writes go
-// through a queue. Brightness drags only keep the latest value.
+// Web Bluetooth allows ONE GATT operation per device at a time -- reads
+// count too, not just writes -- and rejects a second one with "GATT
+// operation already in progress". The ESP notifies after every change,
+// so a re-read is in flight right after each click; a write sent
+// alongside it would fail. So every LED read and write goes through this
+// one queue, worked off by a single loop:
+//   { kind: "write", cmd }   one command, see main/ble_link.h
+//   { kind: "read" }         re-read the full state
 let ledQueue = [];
 let ledBusy = false;
 
-async function ledCommand(cmd) {
-  applyLocal(cmd);
-  renderLeds();
-  if (!ledsChar) return;
-  if (cmd[0] === OP_BRIGHT) ledQueue = ledQueue.filter((c) => c[0] !== OP_BRIGHT);
-  ledQueue.push(cmd);
+function ledEnqueue(op) {
+  if (op.kind === "read") {
+    // One pending re-read covers any number of notifications.
+    if (ledQueue.some((o) => o.kind === "read")) return;
+  } else {
+    // Dragging the brightness slider or a colour picker fires dozens of
+    // events; only the latest value per target matters. (Dropping an
+    // older one never changes the end state: the last write to a
+    // target wins either way.)
+    const [code, idx] = op.cmd;
+    if (code === OP_BRIGHT || code === OP_COLOR) {
+      ledQueue = ledQueue.filter((o) => !(o.kind === "write" && o.cmd[0] === code &&
+        (code === OP_BRIGHT || o.cmd[1] === idx)));
+    }
+  }
+  ledQueue.push(op);
+  runLedQueue();
+}
+
+async function runLedQueue() {
   if (ledBusy) return;
   ledBusy = true;
   try {
     while (ledQueue.length && ledsChar) {
-      await ledsChar.writeValueWithResponse(new Uint8Array(ledQueue.shift()));
+      const op = ledQueue.shift();
+      // Read after the queued writes, not between them: a read mid-drag
+      // would return the ESP's slightly older state and make the
+      // controls jump back.
+      if (op.kind === "read" && ledQueue.length) {
+        ledQueue.push(op);
+        continue;
+      }
+      try {
+        if (op.kind === "write") {
+          await ledsChar.writeValueWithResponse(new Uint8Array(op.cmd));
+        } else {
+          parseLeds(await ledsChar.readValue());
+        }
+      } catch (err) {
+        // Keep going with the rest of the queue. A failed read is
+        // retried by the next notification.
+        if (op.kind === "write") notice(`LED write failed: ${err.message}`);
+      }
     }
-  } catch (err) {
-    notice(`LED write failed: ${err.message}`);
   } finally {
     ledBusy = false;
   }
-  refreshLeds();   // pick up anything notified while we were writing
+}
+
+function ledCommand(cmd) {
+  applyLocal(cmd);
+  renderLeds();
+  if (!ledsChar) return;
+  ledEnqueue({ kind: "write", cmd });
+  // The ESP's notification triggers a re-read anyway; queueing one here
+  // too covers a lost notification and costs nothing (deduplicated).
+  ledEnqueue({ kind: "read" });
 }
 
 function parseLeds(dv) {
@@ -793,18 +910,20 @@ function parseLeds(dv) {
   const leds = [];
   for (let i = 0; i < n && 2 + i * 4 + 3 < dv.byteLength; i++) {
     const o = 2 + i * 4;
-    leds.push({ on: !!dv.getUint8(o), r: dv.getUint8(o + 1), g: dv.getUint8(o + 2), b: dv.getUint8(o + 3) });
+    const flags = dv.getUint8(o);   // bit 0 on, bit 1 blinking
+    leds.push({ on: !!(flags & 1), blink: !!(flags & 2), r: dv.getUint8(o + 1), g: dv.getUint8(o + 2), b: dv.getUint8(o + 3) });
   }
-  ledState = { brightness: dv.getUint8(1), leds };
+  // Aspect byte after the LEDs (older firmware doesn't send it).
+  const end = 2 + n * 4;
+  const aspect = dv.byteLength > end ? dv.getUint8(end) : NO_ASPECT;
+  ledState = { brightness: dv.getUint8(1), aspect, leds };
   renderLeds();
 }
 
 // Notifications may be cut to the MTU, so treat them as "changed" and
-// re-read the whole value (skipped while our own writes are in flight;
-// the last write's notification triggers the final re-read).
-async function refreshLeds() {
-  if (!ledsChar || ledBusy) return;
-  try { parseLeds(await ledsChar.readValue()); } catch { /* next notification retries */ }
+// re-read the whole value, through the queue like everything else.
+function refreshLeds() {
+  if (ledsChar) ledEnqueue({ kind: "read" });
 }
 
 async function attachLeds(service) {
@@ -817,7 +936,8 @@ async function attachLeds(service) {
   }
   ledsChar.addEventListener("characteristicvaluechanged", refreshLeds);
   await ledsChar.startNotifications();
-  parseLeds(await ledsChar.readValue());
+  // Via the queue too: a notification can arrive as soon as they're on.
+  refreshLeds();
 }
 
 document.getElementById("leds-all-on").addEventListener("click", () => ledCommand([OP_ON, LED_ALL, 1]));

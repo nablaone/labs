@@ -13,9 +13,11 @@
 #include "driver/rmt_tx.h"
 #include "driver/rmt_rx.h"
 #include "esp_attr.h"
+#include "esp_timer.h"
 
 #include "node_config.h"
 #include "leds.h"
+#include "semafor.h"
 
 static const char *TAG = "leds";
 
@@ -43,6 +45,8 @@ static led_state_t leds[LEDS_COUNT];
 static uint8_t brightness = LEDS_DEFAULT_BRIGHTNESS;
 static bool order_rgb = LEDS_ORDER_RGB;
 static void (*change_cb)(void);
+static bool blink_lit = true;     /* current half of the blink cycle */
+static esp_timer_handle_t blink_timer;
 
 /* Builds the wire frame: colour order and brightness applied, 3 bytes
  * per LED. Caller holds `lock`. */
@@ -50,7 +54,7 @@ static void build_frame(uint8_t *frame)
 {
 	for (int i = 0; i < LEDS_COUNT; i++) {
 		uint8_t r = 0, g = 0, b = 0;
-		if (leds[i].on) {
+		if (leds[i].on && (blink_lit || !leds[i].blink)) {
 			/* +127 rounds instead of truncating, so low
 			 * brightness doesn't zero out dim channels early. */
 			r = (leds[i].r * brightness + 127) / 255;
@@ -98,6 +102,24 @@ static void changed(void)
 	}
 }
 
+/* esp_timer callback, every LEDS_BLINK_HALF_MS (runs in the esp_timer
+ * task, not an ISR, so it may take the mutex and wait for the RMT).
+ * Flips the blink phase and re-sends the frame -- only if some LED is
+ * actually blinking, so a steady chain isn't refreshed for nothing.
+ * No change callback: the state didn't change, only what's lit. */
+static void blink_tick(void *arg)
+{
+	xSemaphoreTake(lock, portMAX_DELAY);
+	blink_lit = !blink_lit;
+	for (int i = 0; i < LEDS_COUNT; i++) {
+		if (leds[i].on && leds[i].blink) {
+			show_locked();
+			break;
+		}
+	}
+	xSemaphoreGive(lock);
+}
+
 void leds_init(void)
 {
 	lock = xSemaphoreCreateMutex();
@@ -129,6 +151,10 @@ void leds_init(void)
 	xSemaphoreTake(lock, portMAX_DELAY);
 	show_locked();
 	xSemaphoreGive(lock);
+
+	const esp_timer_create_args_t targs = { .callback = blink_tick, .name = "led_blink" };
+	ESP_ERROR_CHECK(esp_timer_create(&targs, &blink_timer));
+	ESP_ERROR_CHECK(esp_timer_start_periodic(blink_timer, LEDS_BLINK_HALF_MS * 1000));
 
 	ESP_LOGI(TAG, "%d LEDs on GPIO%d, %s order", LEDS_COUNT, LEDS_GPIO,
 		 order_rgb ? "RGB" : "GRB");
@@ -166,6 +192,37 @@ bool leds_set_color(uint8_t index, uint8_t r, uint8_t g, uint8_t b)
 	xSemaphoreGive(lock);
 	changed();
 	return true;
+}
+
+bool leds_set_blink(uint8_t index, bool blink)
+{
+	if (index != LEDS_ALL && index >= LEDS_COUNT) {
+		return false;
+	}
+	xSemaphoreTake(lock, portMAX_DELAY);
+	for (int i = 0; i < LEDS_COUNT; i++) {
+		if (index == LEDS_ALL || index == i) {
+			leds[i].blink = blink;
+		}
+	}
+	blink_lit = true;
+	show_locked();
+	xSemaphoreGive(lock);
+	changed();
+	return true;
+}
+
+void leds_set_states(const led_state_t *states, uint8_t n)
+{
+	if (n > LEDS_COUNT) {
+		n = LEDS_COUNT;
+	}
+	xSemaphoreTake(lock, portMAX_DELAY);
+	memcpy(leds, states, n * sizeof(led_state_t));
+	blink_lit = true;
+	show_locked();
+	xSemaphoreGive(lock);
+	changed();
 }
 
 void leds_set_brightness(uint8_t value)
@@ -225,8 +282,11 @@ static void print_state(void)
 	       LEDS_COUNT, LEDS_GPIO, order_rgb ? "RGB" : "GRB", brightness);
 	for (int i = 0; i < LEDS_COUNT; i++) {
 		led_state_t s = leds_get(i);
-		printf("  %2d  %-3s  #%02X%02X%02X\n", i, s.on ? "on" : "off", s.r, s.g, s.b);
+		printf("  %2d  %-3s  #%02X%02X%02X%s\n", i, s.on ? "on" : "off", s.r, s.g, s.b,
+		       s.blink ? "  blink" : "");
 	}
+	int a = semafor_current();
+	printf("semafor aspect: %s\n", a >= 0 ? semafor_name(a) : "none (custom pattern)");
 }
 
 /* Parses "0".."LEDS_COUNT-1" or "all". */
@@ -470,10 +530,12 @@ static int usage(void)
 	       "  led <n|all> on|off\n"
 	       "  led <n|all> <colour>      red green blue white yellow orange cyan magenta\n"
 	       "  led <n|all> <r> <g> <b>   0-255 each\n"
+	       "  led <n|all> blink|steady\n"
 	       "  led bright <0-255>\n"
 	       "  led order grb|rgb         WS2812 = grb, PL9823 = rgb\n"
 	       "  led test                  walk red/green/blue along the chain\n"
-	       "  led probe                 loopback self-test, jumper GPIO%d -> GPIO%d\n",
+	       "  led probe                 loopback self-test, jumper GPIO%d -> GPIO%d\n"
+	       "  led sem [<aspect>|demo]   PKP signal aspects S1..S13a, Sz, off\n",
 	       LEDS_GPIO, LEDS_PROBE_GPIO);
 	return 1;
 }
@@ -490,6 +552,9 @@ static int cmd_led(int argc, char **argv)
 	}
 	if (strcmp(argv[1], "probe") == 0) {
 		return cmd_led_probe();
+	}
+	if (strcmp(argv[1], "sem") == 0) {
+		return semafor_cli(argc - 1, argv + 1);
 	}
 	if (strcmp(argv[1], "bright") == 0) {
 		uint8_t v;
@@ -522,6 +587,10 @@ static int cmd_led(int argc, char **argv)
 		}
 		if (strcasecmp(argv[2], "off") == 0) {
 			leds_set_on(idx, false);
+			return 0;
+		}
+		if (strcasecmp(argv[2], "blink") == 0 || strcasecmp(argv[2], "steady") == 0) {
+			leds_set_blink(idx, strcasecmp(argv[2], "blink") == 0);
 			return 0;
 		}
 		for (size_t i = 0; i < sizeof(colors) / sizeof(colors[0]); i++) {

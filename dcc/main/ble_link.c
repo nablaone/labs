@@ -18,6 +18,7 @@
 #include "dcc.h"
 #include "ble_link.h"
 #include "leds.h"
+#include "semafor.h"
 
 static const char *TAG = "ble";
 
@@ -79,7 +80,7 @@ static int leds_access(uint16_t conn, uint16_t attr,
 		       struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
 	if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
-		uint8_t buf[2 + 4 * 32];
+		uint8_t buf[2 + 4 * 32 + 1];
 		uint8_t n = leds_count();
 		if (n > 32) {
 			n = 32;
@@ -89,12 +90,14 @@ static int leds_access(uint16_t conn, uint16_t attr,
 		for (uint8_t i = 0; i < n; i++) {
 			led_state_t s = leds_get(i);
 			uint8_t *p = buf + 2 + i * 4;
-			p[0] = s.on;
+			p[0] = (s.on ? 1 : 0) | (s.blink ? 2 : 0);
 			p[1] = s.r;
 			p[2] = s.g;
 			p[3] = s.b;
 		}
-		return os_mbuf_append(ctxt->om, buf, 2 + n * 4) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+		int a = semafor_current();
+		buf[2 + n * 4] = a >= 0 ? (uint8_t)a : 0xff;
+		return os_mbuf_append(ctxt->om, buf, 2 + n * 4 + 1) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
 	}
 
 	if (ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR) {
@@ -110,6 +113,12 @@ static int leds_access(uint16_t conn, uint16_t attr,
 			break;
 		case LEDS_OP_COLOR:
 			ok = len == 5 && leds_set_color(cmd[1], cmd[2], cmd[3], cmd[4]);
+			break;
+		case LEDS_OP_ASPECT:
+			ok = len == 2 && semafor_set(cmd[1]);
+			break;
+		case LEDS_OP_BLINK:
+			ok = len == 3 && leds_set_blink(cmd[1], cmd[2] != 0);
 			break;
 		case LEDS_OP_BRIGHTNESS:
 			ok = len == 2;

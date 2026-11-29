@@ -37,11 +37,13 @@
 #define DCC_IN_GPIO GPIO_NUM_4
 
 /*
- * Addressable LED chain (5 mm WS2812D-F5 / PL9823), see leds.h and
+ * Addressable LED chain (WS2812B strip, 4 LEDs; 5 mm WS2812D-F5 /
+ * PL9823 work the same way), see leds.h and
  * ../docs/leds.md for wiring. GPIO5: free, not a strapping pin. (It's
  * GPIO4's neighbour in numbering only: on the board GPIO4 is on the
  * other edge, GPIO5 is the top pin of the right edge next to USB.)
- * Through a 330 ohm series resistor to the first LED's DIN.
+ * Through a 330 ohm series resistor to the first LED's DIN (on a
+ * strip: the DIN pad at the end the arrows point away from).
  *
  * LEDS_COUNT only has to be >= the LEDs actually wired: surplus colours
  * fall off the end of the chain. LEDS_ORDER_RGB: 0 for WS2812 (green
@@ -50,9 +52,9 @@
  * ~60 mA each at full white.
  */
 #define LEDS_GPIO               GPIO_NUM_5
-#define LEDS_COUNT              8
+#define LEDS_COUNT              4
 #define LEDS_ORDER_RGB          0
-#define LEDS_DEFAULT_BRIGHTNESS 40
+#define LEDS_DEFAULT_BRIGHTNESS 20
 
 /*
  * "led probe" loopback input: jumper it to LEDS_GPIO and the RMT
@@ -61,3 +63,14 @@
  * Only claimed the first time "led probe" runs.
  */
 #define LEDS_PROBE_GPIO         GPIO_NUM_6
+
+/*
+ * Which LED of the chain plays which lamp of the PKP signal head
+ * ("led sem", see semafor.h). LED 0 is the one nearest the ESP. If the
+ * strip is mounted the other way up, swap the numbers here instead of
+ * rewiring.
+ */
+#define SEM_LED_TOP    0   /* upper light: green or orange */
+#define SEM_LED_RED    1   /* red */
+#define SEM_LED_LOWER  2   /* lower orange */
+#define SEM_LED_BOTTOM 3   /* light strip (green/orange) or Sz white */
