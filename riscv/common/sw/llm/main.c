@@ -19,6 +19,13 @@ int main(void)
 {
     uint32_t hash = 2166136261u;          // FNV-1a over the token ids
     int tok = PROMPT[0], pos;
+#ifdef LLM_ACCEL
+    uint32_t u0 = rdcycle();
+    if (llm_accel_init()) { puts_("[llm] the model does not fit the accelerator\n"); return 3; }
+    puts_("[llm] weights uploaded to the accelerator in "); putdec(rdcycle() - u0);
+    puts_(" cycles, "); putdec(accel_rd(ACCEL_BASE + ACCEL_LANES)); puts_(" lanes\n");
+    uint32_t b0 = llm_accel_busy();
+#endif
     uint32_t t0 = rdcycle();
     for (pos = 0; pos < LLM_STEPS; pos++) {
         int best = llm_forward(tok, pos);
@@ -35,6 +42,11 @@ int main(void)
         puts_("[llm]   "); puts_(llm_prof_name[k]); puts_(": "); putdec(llm_prof[k]);
         puts_(" ("); putdec((uint32_t)((uint64_t)llm_prof[k] * 100 / (t1 - t0))); puts_("%)\n");
     }
+#ifdef LLM_ACCEL
+    uint32_t busy = llm_accel_busy() - b0;
+    puts_("[llm]   accelerator busy: "); putdec(busy);
+    puts_(" ("); putdec((uint32_t)((uint64_t)busy * 100 / (t1 - t0))); puts_("%)\n");
+#endif
     puts_("[llm] token hash "); puthex(hash);
     puts_(hash == LLM_EXPECT_HASH ? " matches host golden\n" : " DIFFERS from host golden\n");
     return hash != LLM_EXPECT_HASH;

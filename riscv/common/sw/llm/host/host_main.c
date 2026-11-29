@@ -11,6 +11,9 @@
 
 int main(int argc, char **argv)
 {
+#ifdef LLM_ACCEL
+    if (llm_accel_init()) { fprintf(stderr, "model does not fit the accelerator model\n"); return 3; }
+#endif
     if (argc == 3 && !strcmp(argv[1], "encode")) {
         int toks[256], n = llm_encode(argv[2], toks, 256);
         for (int i = 0; i < n; i++) printf(i ? " %d" : "%d", toks[i]);

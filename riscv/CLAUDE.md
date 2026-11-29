@@ -106,7 +106,15 @@ Conventions:
   (LLM_XOPS, golden gen/expect_x.h). A new opcode gets a C reference in a
   header first; the host build uses that reference, so host == target
   stays bit-exact.
-- exp.mk knobs: `EXP_RAM_KB` (bench RAM and link size, default 64),
+- Accelerators (exp 12+): memory-mapped devices on the data bus, wired
+  into the experiment's tb.v (address decode on the strobes, registered
+  read mux), not into soc_h.v. The register map, driver and a C model of
+  the device live in a `common/sw/rt/` header (`accel.h`); host builds
+  run the same driver against the model, so host == RTL stays bit-exact.
+  The matmul accelerator: `acceltest`, and `llm_accel` (LLM_ACCEL, shares
+  llm_x's golden). Use Verilator: the weight banks make Icarus very slow.
+- exp.mk knobs: `EXP_TAG` (suffix for the build directory, for RTL build
+  variants such as exp 12's `LANES=1|2|4|8|16`), `EXP_RAM_KB` (bench RAM and link size, default 64),
   `EXP_SIM` (icarus | verilator; `SIM=` overrides), `EXP_SIMARGS`,
   `EXP_BENCH`. Long runs (the LLM) need Verilator.
 - RVV programs must set mstatus.VS first (`exp/05-quark-rvv/sw/rt/rvv.h`)

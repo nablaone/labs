@@ -19,9 +19,19 @@
 //                  (common/sw/rt/xops.h; C reference on the host). Same
 //                  results except attention p.v, which rounds per term to
 //                  stay in 32 bits, so it has its own golden.
+//   LLM_ACCEL      (needs LLM_XOPS) the matmuls run on the lab's
+//                  memory-mapped accelerator (common/sw/rt/accel.h, exp 12;
+//                  its C model on the host). The accumulators are the same
+//                  as dot4's, so it shares LLM_XOPS's golden.
 #include "llm.h"
 #ifdef LLM_XOPS
 #include "xops.h"
+#endif
+#ifdef LLM_ACCEL
+#ifndef LLM_XOPS
+#error LLM_ACCEL needs LLM_XOPS
+#endif
+#include "accel.h"
 #endif
 
 uint32_t llm_prof[P_N];
@@ -108,11 +118,69 @@ static uint32_t isqrt64(uint64_t v)
 
 // ---------------------------------------------------------------- kernels
 
+#ifdef LLM_ACCEL
+// Every weight matrix is uploaded once (llm_accel_init) into the
+// accelerator's banks. matmul() finds a matrix's base by its W pointer;
+// the calls come in the same order every token, so a cursor that walks
+// the table finds the next one at the first try.
+#define ACC_MATS (LLM_N_LAYERS * 7 + 1)
+static struct { const int8_t *W; uint32_t base; } acc_tab[ACC_MATS];
+static int acc_n, acc_cur;
+
+static int acc_add(const int8_t *W, int rows, int cols, uint32_t *next)
+{
+    int32_t b = accel_upload(W, rows, cols, next);
+    if (b < 0) return -1;
+    acc_tab[acc_n].W = W;
+    acc_tab[acc_n++].base = (uint32_t)b;
+    return 0;
+}
+
+int llm_accel_init(void)
+{
+    uint32_t next = 0;
+    int e = 0;
+    for (int l = 0; l < LLM_N_LAYERS; l++) {        // in llm_forward's call order
+        e |= acc_add(W_wq + l * LLM_DIM * LLM_DIM, LLM_DIM, LLM_DIM, &next);
+        e |= acc_add(W_wk + l * LLM_KV_DIM * LLM_DIM, LLM_KV_DIM, LLM_DIM, &next);
+        e |= acc_add(W_wv + l * LLM_KV_DIM * LLM_DIM, LLM_KV_DIM, LLM_DIM, &next);
+        e |= acc_add(W_wo + l * LLM_DIM * LLM_DIM, LLM_DIM, LLM_DIM, &next);
+        e |= acc_add(W_w1 + l * LLM_HIDDEN * LLM_DIM, LLM_HIDDEN, LLM_DIM, &next);
+        e |= acc_add(W_w3 + l * LLM_HIDDEN * LLM_DIM, LLM_HIDDEN, LLM_DIM, &next);
+        e |= acc_add(W_w2 + l * LLM_DIM * LLM_HIDDEN, LLM_DIM, LLM_HIDDEN, &next);
+    }
+    e |= acc_add(W_emb, LLM_VOCAB, LLM_DIM, &next);   // shared classifier
+    return e;
+}
+
+uint32_t llm_accel_busy(void) { return accel_rd(ACCEL_BASE + ACCEL_BUSYC); }
+
+static int acc_find(const int8_t *W)
+{
+    for (int i = 0; i < acc_n; i++) {
+        int j = acc_cur;
+        if (++acc_cur == acc_n) acc_cur = 0;
+        if (acc_tab[j].W == W) return (int)acc_tab[j].base;
+    }
+    return -1;
+}
+#endif
+
 // out[r] (Q16) = W[r] . a, for rows r0..r0+rows-1 of a stacked matrix
 static void matmul(int32_t *out, const int8_t *a, int s, const int8_t *W,
                    const int32_t *M, const int8_t *E, int rows, int cols)
 {
     PROF_BEGIN;
+#ifdef LLM_ACCEL
+    int base = acc_find(W);
+    if (base >= 0) {
+        accel_start((uint32_t)base, rows, cols, a);
+        accel_wait();                                 // v1: the CPU just polls
+        for (int r = 0; r < rows; r++) out[r] = RQ(accel_out(r), M[r], E[r] - s);
+        PROF_END(P_MATMUL);
+        return;
+    }
+#endif
     for (int r = 0; r < rows; r++) {
         const int8_t *w = W + r * cols;
         int32_t acc = 0;

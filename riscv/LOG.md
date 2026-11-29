@@ -665,3 +665,74 @@ Result change in an older experiment: the int8 arrays are now word
 aligned (dot4 needs it). Exp 09's llm went from 105,472,675 to
 105,515,028 cycles (+0.04%) with the same hash. make compare otherwise
 unchanged (01-09).
+
+## 2026-11-29 — [12] memory-mapped matmul accelerator, N parallel dot4 lanes
+
+Question: can the matmul run on several dot4 "kernels" in parallel, with
+the CPU orchestrating them? Went straight to the accelerator (exp 11 is
+left free for the software-only unrolled-loop baseline).
+
+Design: rtl/accel.v, on the data bus next to the bench (tb.v splits the
+D port by address and muxes the read data with a registered select).
+LANES dot4 lanes, each with its own weight bank. The activation vector
+(at most 64 words) is broadcast to all lanes. Lane k computes rows k,
+k+LANES, ..., so lanes never combine partial sums. A two-stage
+pipeline: S0 reads act and the bank word, S1 does dot4 + accumulate and
+writes OUT at a row's end. BUSY lasts exactly ceil(ROWS/LANES)*COLS/4 + 1
+cycles. The CPU core is exp 10's, unchanged.
+Register map, driver and a C model of the device are in
+common/sw/rt/accel.h. Host builds run the same driver code against the
+model.
+
+Software: LLM_ACCEL in llm.c. llm_accel_init copies the 36 weight
+matrices into the banks once (row r in bank r % LANES). matmul then
+writes act, starts, polls, and requantizes OUT with mulsr. The
+accumulators equal dot4's, so llm_accel shares llm_x's golden. On the
+host, llm_host_a's 200 tokens are identical to llm_x's (checked in
+make llm-gen).
+make: LANES=1|2|4|8|16 is an RTL build parameter, with its own build
+directory per value (new EXP_TAG knob in rules.mk, empty for every other
+experiment, so their paths and results don't change).
+
+Tests: acceltest (1000-1076 checks depending on LANES) covers shapes
+around the lane count, the bank ends, two resident matrices, writes and
+starts while busy, and the exact BUSY time. It passes for all five lane
+counts. Icarus agrees with Verilator cycle for cycle (3,241,890), but
+Icarus takes about 5 minutes for acceltest with the 264 KB of banks, so
+use Verilator.
+Mutation check, all eight caught (acceltest at 8 lanes; failures out of
+1036): a lane's byte 3 multiplied unsigned (969), accumulator not cleared
+at a row start (1008), BUSY cleared one cycle early (15, via the exact
+busy-time checks), the last partial row group dropped (63), OUT always
+read from lane 0 (833), act writes accepted while busy (120), the bank
+pointer skipping a word at each row end (822), the tb's read-mux select
+unregistered (the CPU hangs in its BUSY poll; TIMEOUT).
+
+Results, cycles/token, all hashes match the host golden:
+32 positions: llm_x 912K; llm_accel 450K (1 lane), 418K (2), 401K (4),
+393K (8), 389K (16).
+128 positions: llm_x 1.20M; llm_accel 741K (1 lane), 684K (8), 680K (16).
+The one-time weight upload takes 0.78-1.05M cycles.
+
+What I learned:
+- One lane already halves the token time. The win is removing the
+  CPU's loop overhead (exp 10: 8 cycles per dot4; the lane: 1), not
+  parallelism.
+- Extra lanes barely help. At 8 lanes, matmul is 1.92M cycles at 32
+  positions, but the accelerator is busy for only 263K of them. The rest
+  is the CPU feeding it: activation writes, polling, and reading +
+  requantizing 3,512 rows per token. The parallel part shrinks, the
+  serial part stays: Amdahl.
+- The busy count checks the design: at 1 lane, 64,868 cycles per token =
+  64,832 dot4 + 36 starts.
+- Now the CPU-side code dominates: attention p.v about 31% (128
+  positions), quantize + sat8 13%, exp 9%.
+
+make compare: everything passes, and 01-10 are unchanged (exp 09 llm
+105,515,028; exp 10 llm_x 29,308,896, the same as exp 12's llm_x). The
+common/ changes are behind LLM_ACCEL or an empty EXP_TAG.
+
+Next: requantization (and int8 quantization) inside the lanes, so the
+CPU stops touching every output row; attention on the accelerator;
+overlap the independent q/k/v matmuls; synthesize accel.v for the
+ULX3S. 264 KB of banks fit its EBR, but not the Tang Nano 20K's.

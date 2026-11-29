@@ -48,12 +48,14 @@ EXP_BENCH := $(SOC)
 EXP_RAM_KB := 64
 EXP_SIM := icarus
 EXP_SIMARGS :=
+EXP_TAG :=
 include $(EXP)/exp.mk
 RAM_KB := $(EXP_RAM_KB)
 # SIM=icarus|verilator on the command line overrides the experiment's EXP_SIM
 SIM ?= $(EXP_SIM)
 EXPN   := $(notdir $(EXP))
-EOUT   := $(BUILD)/$(EXPN)
+# EXP_TAG: suffix for RTL build variants of one experiment (exp 12's LANES)
+EOUT   := $(BUILD)/$(EXPN)$(EXP_TAG)
 PROGS  := $(if $(P),$(P),$(EXP_PROGS))
 ifneq ($(filter chat,$(MAKECMDGOALS)),)
 PROGS  := llm_chat
@@ -186,6 +188,7 @@ llm-gen: models/stories260K.bin models/tok512.bin
 	gcc -O2 -Wall -o $(LLM_B)/llm_host $(LLM)/llm.c $(LLM)/model_data.c $(LLM)/host/host_main.c
 	gcc -O2 -Wall -DLLM_FAST_SHR -o $(LLM_B)/llm_host_sw $(LLM)/llm.c $(LLM)/model_data.c $(LLM)/host/host_main.c
 	gcc -O2 -Wall -DLLM_FAST_SHR -DLLM_XOPS -I$(RT) -o $(LLM_B)/llm_host_x $(LLM)/llm.c $(LLM)/model_data.c $(LLM)/host/host_main.c
+	gcc -O2 -Wall -DLLM_FAST_SHR -DLLM_XOPS -DLLM_ACCEL -I$(RT) -o $(LLM_B)/llm_host_a $(LLM)/llm.c $(LLM)/model_data.c $(LLM)/host/host_main.c
 	python3 -I $(LLM)/tools/export.py ref models/stories260K.bin models/tok512.bin 200 $(LLM_B)/ref.tokens > $(LLM_B)/ref.txt
 	$(LLM_B)/llm_host gen 200 $(LLM_B)/int.tokens > $(LLM_B)/int.txt
 	$(LLM_B)/llm_host forced $(LLM_B)/ref.tokens $(LLM_B)/forced.argmax
@@ -210,6 +213,9 @@ llm-gen: models/stories260K.bin models/tok512.bin
 	python3 -I $(LLM)/tools/export.py compare $(LLM_B)/ref.tokens $(LLM_B)/x.tokens $(LLM_B)/x.forced models/tok512.bin
 	$(LLM_B)/llm_host_x expect $(LLM_STEPS) $(LLM_GEN)/expect_x.h
 	@cat $(LLM_GEN)/expect_x.h
+	@echo "== variant LLM_ACCEL (matmuls on the accelerator's C model; must equal LLM_XOPS)"
+	$(LLM_B)/llm_host_a gen 200 $(LLM_B)/a.tokens > /dev/null
+	cmp $(LLM_B)/x.tokens $(LLM_B)/a.tokens && echo "llm_accel: identical tokens"
 
 .PHONY: llm-gen
 
