@@ -307,3 +307,65 @@ next step has to cut work per MAC, not per instruction: dot4 (one lw
 brings 4 int8 values, 4 MACs per instruction), then a streaming dot.
 
 Next: exp 05, dot4 rd, rs1, rs2 (rd += sum of 4 x s8*s8), from 04.
+
+## 2026-11-26 — [05] RVV vector unit (VLEN=128, element-serial)
+
+Goal: a vectorized MAC through the standard vector extension, not a
+custom op.
+
+Toolchain check: binutils 2.42 assembles RVV for -march=..._zve32x, and
+GCC 13 has the intrinsics but doesn't auto-vectorize (that comes with
+GCC 14). Zvqdotq (the int8 4-way vector dot) is unknown to this
+binutils. QEMU 8.2 runs RVV with -cpu rv32,v=true,vlen=128,elen=32 (there
+is no zve32x property). It traps until mstatus.VS is set, so programs
+run "li t0,0x200; csrs mstatus,t0". On Quark that is a SYSTEM
+instruction with rd=x0, so it is harmless.
+
+Order of work: software first, verified on QEMU, then the RTL.
+vtest checks every op against plain C. The kernels are dot_rvv.S
+(vwmul + vwredsum, e8 m4) and dot_vmacc.S (vsext.vf4 + vmacc.vv into 32
+int32 partial sums, e32 m8, one vredsum at the end).
+QEMU: vtest 217/217, and both kernels give the expected dot8 results.
+
+Hardware: exp/05-quark-rvv/rtl/vu.v, about 330 lines. VRF of 128 x
+32-bit words, one element per clock, one multiplier and one adder, a
+reduction accumulator, and a load/store engine that moves words when
+aligned and bytes otherwise. Integrated into Quark through a new state,
+VEC_WAIT; the vector unit is bus master while Quark waits. A new illegal
+pin and a tb watcher, plus ILLEGAL in make compare.
+It passed vtest on the first simulation run, which is why it then got a
+mutation test. Five injected bugs; four were caught. The missed one,
+.vx scalars not truncated to SEW, was a test gap (every .vx test used
+small scalars). Added vwmul.vx with x=300 at e8 (must act as 44). QEMU
+agrees, the mutant fails, and vtest now has 233 checks, all passing.
+
+Common changes:
+make qemu E=NN P=prog runs the experiment's build on EXP_QEMU_CPU.
+make compare reports ILLEGAL.
+make compare afterwards: all earlier numbers unchanged.
+
+Results, cycles per MAC:
+dot256: RV32I 418, mul 26.1, mac 23.1, rvv widening 3.88, rvv vmacc
+5.81.
+dense16x64: 419, 26.6, 23.6, 4.68, 7.49.
+The RVV widening kernel is 6x faster than mac and 108x faster than pure
+RV32I.
+The benchmark arrays are word aligned (GCC aligns static arrays), so
+loads run in word mode.
+
+Lessons:
+In int8, the "vector MAC" as written (vsext + vmacc at e32) loses to
+widening multiply + widening reduction (vwmul + vwredsum). The
+widening path works on narrow elements, so it makes fewer passes and its
+strips are twice as long. On an element-serial machine the number of
+element passes per MAC is the cost model: about 3 for widening, 3.5+
+for vmacc.
+The int16 accumulator trap: vwmacc (8 -> 16) would overflow after two
+-128*-128 terms. That's why the kernel reduces to int32 every strip, and
+why Zvqdotq (4-way int8 dot into int32) exists.
+tu vs ta matters for the vmacc kernel: partial sums above vl must
+survive the last, shorter strip.
+
+Next options: 4 x e8 lanes per clock, pipelined loads at 1 word/cycle,
+chaining, or a custom vqdot-style 4-way int8 dot per 32-bit lane (since
+binutils lacks Zvqdotq, via .insn).

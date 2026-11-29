@@ -67,9 +67,18 @@ Conventions:
   expected values agree between QEMU and a Python model). Benchmark
   numbers are the per-kernel `rdcycle` counts, not the PASS total. New
   benchmarks need an independently computed reference result.
-- The bench recognises three endings: `[tb] PASS`, `[tb] FAIL` (exit
-  device) and `[tb] ABORT` (a core with a halted pin); `make compare`
+- The bench recognises these endings: `[tb] PASS`, `[tb] FAIL` (exit
+  device), `[tb] ABORT` (a core with a halted pin) and `[tb] ILLEGAL` (a
+  core with an illegal pin, e.g. an unsupported vector op); `make compare`
   parses them.
+- QEMU is the golden reference for standard extensions:
+  `make qemu E=NN P=prog` runs the experiment's build on `EXP_QEMU_CPU`
+  (e.g. `rv32,v=true,vlen=128,elen=32` for RVV). Verify new test programs
+  on QEMU before trusting them against the RTL. After a new RTL feature
+  passes, mutation-test it (inject plausible bugs and check the test
+  fails).
+- RVV programs must set mstatus.VS first (`exp/05-quark-rvv/sw/rt/rvv.h`)
+  for QEMU; it's a harmless no-op on Quark.
 - It's a learning project. Explain the hardware reasoning in comments and
   docs (datapath, pipeline stages, timing) rather than just writing code.
   The user has an EE/DSP background, so signal-flow and block-diagram

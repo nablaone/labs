@@ -37,6 +37,7 @@ $(error no experiment matching exp/$(E)*; try make list)
 endif
 EXP_MARCH := rv32i
 EXP_DEFS  :=
+EXP_QEMU_CPU :=
 include $(EXP)/exp.mk
 EXPN   := $(notdir $(EXP))
 EOUT   := $(BUILD)/$(EXPN)
@@ -66,13 +67,20 @@ run lint:
 endif
 endif
 
-# ---- QEMU reference (common programs only, plain rv32i) -----------------
+# ---- QEMU reference ------------------------------------------------------
+# make qemu P=prog          common program, plain rv32i, default QEMU CPU
+# make qemu E=NN P=prog     the experiment's build of prog (its -march), on
+#                           the QEMU CPU named by EXP_QEMU_CPU (e.g. with RVV)
 ifneq ($(P),)
 ifeq ($(E),)
+QELF := $(BUILD)/qemu/$(P)/prog.elf
 $(eval $(call prog_rules,common/sw/$(P),$(BUILD)/qemu/$(P),rv32i))
+else
+QELF := $(EOUT)/$(P)/prog.elf
 endif
-qemu: $(BUILD)/qemu/$(P)/prog.elf
-	timeout 10 qemu-system-riscv32 -machine virt -bios none -nographic -kernel $<
+QCPU := $(if $(EXP_QEMU_CPU),$(EXP_QEMU_CPU),rv32)
+qemu: $(QELF)
+	timeout 10 qemu-system-riscv32 -machine virt -bios none -nographic -cpu $(QCPU) -kernel $<
 else
 qemu:
 	$(error give a program, e.g. make qemu P=hello)
@@ -93,7 +101,7 @@ compare:
 			/^== / { p=$$4 } \
 			/^\[tb\] PASS/ { print e, p, "PASS", $$4, "cycles" } \
 			/^\[tb\] ABORT/ { print e, p, "ABORT", $$7, "cycles" } \
-			/^\[tb\] (FAIL|TIMEOUT)/ { print e, p, $$0 }'; \
+			/^\[tb\] (FAIL|TIMEOUT|ILLEGAL)/ { print e, p, $$0 }'; \
 	done
 
 all: compare
