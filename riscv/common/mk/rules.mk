@@ -38,6 +38,7 @@ endif
 EXP_MARCH := rv32i
 EXP_DEFS  :=
 EXP_QEMU_CPU :=
+EXP_BENCH := $(SOC)
 include $(EXP)/exp.mk
 EXPN   := $(notdir $(EXP))
 EOUT   := $(BUILD)/$(EXPN)
@@ -47,9 +48,9 @@ TBVVP  := $(EOUT)/tb.vvp
 $(foreach p,$(PROGS),$(if $(call prog_src,$(p)),,$(error program $(p) not found in $(EXP)/sw or common/sw)))
 $(foreach p,$(PROGS),$(eval $(call prog_rules,$(call prog_src,$(p)),$(EOUT)/$(p),$(EXP_MARCH))))
 
-$(TBVVP): $(addprefix $(EXP)/,$(EXP_RTL) $(EXP_TB)) $(SOC)
+$(TBVVP): $(addprefix $(EXP)/,$(EXP_RTL) $(EXP_TB)) $(EXP_BENCH)
 	@mkdir -p $(EOUT)
-	iverilog -g2012 $(EXP_DEFS) -s tb -o $@ $^
+	iverilog -g2012 $(EXP_DEFS) -I$(EXP)/rtl -s tb -o $@ $^
 
 run: $(TBVVP) $(foreach p,$(PROGS),$(EOUT)/$(p)/prog.hex)
 	@for p in $(PROGS); do \

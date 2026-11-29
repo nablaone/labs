@@ -369,3 +369,75 @@ survive the last, shorter strip.
 Next options: 4 x e8 lanes per clock, pipelined loads at 1 word/cycle,
 chaining, or a custom vqdot-style 4-way int8 dot per 32-bit lane (since
 binutils lacks Zvqdotq, via .insn).
+
+## 2026-11-29 — [06][07][08] a pipelined core, and the extensions ported to it
+
+Picking a pipelined core. Candidates: PicoRV32 (multi-cycle, not
+pipelined); DarkRISCV (2/3 stages, "one night" code); Hazard3 (3 stages,
+production quality, RP2350, AHB-lite bus, already has M, many files);
+Ibex (SystemVerilog, too heavy for Icarus); VexRiscv (generated
+SpinalHDL). Chosen: pipeline7.v from Bruno Levy's learn-fpga "episode
+II: pipelining". It's the same author and style as Quark, a textbook
+5-stage F/D/E/M/W with forwarding and static branch prediction, CPI
+about 1.2, plain Verilog, 685 lines, and the tutorial (PIPELINE.md)
+explains each step. Later steps (gshare, RAS, RV32M) were left out, so
+mul could be added here. Vendored in vendor/learn-fpga-pipeline/
+(pipeline7.v, riscv_disassembly.v, LICENSE; commit f5ada24).
+
+Common changes:
+common/sim/soc_h.v is a Harvard bench: one RAM with two ports (I read,
+D read/write), with the same memory map, devices and plusargs as soc.v.
+soc.v is untouched.
+rules.mk gets EXP_BENCH (default soc.v) and -I$(EXP)/rtl for iverilog.
+mactest, dot8_mac, vtest, dot8_rvv and dot8_vmacc, plus the headers
+xmac.h and rvv.h, were copied into common/sw for use by 07/08. 04/05
+keep their own frozen copies, which they find first.
+mactest gained 4 pipeline-hazard checks.
+
+06, the pipeline adapted only:
+Under Icarus nothing works until DE/EM/MW_instr are reset to NOP,
+EM_JumpOrBranchNow to 0, and the register file is initialised. The
+tutorial used Verilator, which zero-fills. X values on the
+instruction/flush signals never clear.
+Upstream bug found by lint (BLKSEQ): MW_CSRresult was assigned with '='
+in a clocked block, a simulation race with the register-file write on
+the same edge (the same class as our earlier reset race). Fixed with
+'<='. The numbers didn't change; Icarus happened to order it right.
+Results: hello 459 cycles (Quark 1177). dot8 RV32I takes 124.6
+cycles/MAC (Quark 418), 3.35x, at CPI 1.10 with 89% of branches
+predicted.
+
+07, + Zmmul + mac:
+mac in a pipeline needs a third register read, forwarding from M and W
+into the third operand, and rd in the load-use hazard check. writesRd
+had to exclude unknown custom-0 ops.
+Mutation check on the rd forwarding/hazard paths: all three caught,
+two of them only by the new mactest checks.
+Results: dot8 with mul is 8.05 cycles/MAC (06: 124.6; Quark 03: 26.1).
+dot8_mac has exactly the same cycles, with 1280 fewer instructions. The
+mul loop has addi between lb and mul, so no stall; the mac loop uses the
+lb result right away, a load-use stall: 7 instructions + 1 stall = 8.
+Lesson: on a pipeline, cost = instructions + hazards, and the compiler
+can't schedule around opaque inline asm.
+
+08, + the RVV vector unit:
+vu.v from 05, plus an idle output. A vector instruction in E freezes
+F/D/E until done, and M/W get bubbles. The unit owns the D port while
+not idle (M is a bubble by then). Its rs1 is the forwarded E_rs1. On
+done, rd is zeroed unless there is a scalar result.
+vtest passes 233/233. Mutation check: unforwarded rs1, no rd zeroing,
+and no M bubble are all caught by vtest. dot8_rvv alone misses the M
+bubble one.
+Results: dot8_rvv is 3.46 cycles/MAC (Quark 05: 3.88, only 1.12x);
+dot8_vmacc is 5.07. The element-serial vector unit dominates (Amdahl);
+the pipeline only speeds up the scalar glue.
+
+Summary, dot256 cycles per MAC:
+Quark: RV32I 418, mul 26.1, mac 23.1, rvv 3.88.
+Pipeline: RV32I 124.6, mul 8.05, mac 8.05, rvv 3.46.
+
+Next options: a faster vector unit (4 x e8 lanes per clock, 1-word/cycle
+loads, chaining); decoupled vector issue, where the scalar pipeline keeps
+going while the unit works; scheduling the mac kernel (unroll or move the
+loads earlier) to get mac's cycle back; later steps of the tutorial
+(gshare, RAS).
