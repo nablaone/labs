@@ -96,6 +96,13 @@ Watch out for S4 and S5. The steady orange is the *stronger* warning
 ("next is Stop"), and the flashing orange is the milder one ("next is
 40/60"). That's the opposite of what many people guess.
 
+## Controlling it over DCC
+
+This part is planned, not built. The design is a "coarse" signal: 8 common
+aspects on 8 consecutive basic accessory addresses, one key group on the
+PIKO SmartControl light. The details, and the reasons behind them, are
+in [smartcontrol-accessories.md](smartcontrol-accessories.md).
+
 ## Using it
 
 CLI:

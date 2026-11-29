@@ -19,6 +19,9 @@ are this lab's own summary.
 5. **S-9.2.2 / RCN-225**: configuration variables (CV1/CV9 address,
    CV29 config, output pulse time CVs).
 6. **PIKO 55030 manual**: the commercial decoder this project imitates.
+7. **[smartcontrol-accessories.md](smartcontrol-accessories.md)**: how
+   the PIKO SmartControl (and light) switches accessories, and the plan
+   for driving the test semafor from it.
 
 ## NMRA (English), `nmra/`
 
@@ -53,6 +56,8 @@ Index page: <https://normen.railcommunity.de/>
 | File | Document |
 |---|---|
 | `piko-55030-55031-switch-decoders.pdf` | Manual for #55030 (2× double-coil turnout outputs) and #55031 (2× relay outputs), DE/EN, https://www.piko-shop.de/is.php?id=2778 |
+| `piko-smartcontrol-manual-de.pdf` | PIKO SmartControl handbook 59112-90-7002 (app + SmartBox, SC V1.1.0 / SB V4.1.3), DE. Accessory addressing on p. 37–42, https://www.piko-shop.de/is.php?id=14259 |
+| `piko-smartcontrol-light-manual-de-en.pdf` | PIKO SmartControl light manual 55016-90-7003, DE/EN. Accessory mode in §3.4, https://www.piko-shop.de/is.php?id=20345 |
 
 ## Parts datasheets, `parts/`
 
