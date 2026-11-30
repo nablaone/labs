@@ -28,6 +28,7 @@
         <div class="rc-top">
           <span class="rc-step"></span>
           <span class="verdict"></span>
+          <span class="signal"></span>
           <div class="rc-controls">
             <button data-act="prev" data-i18n-title="rules.prev">⏮</button>
             <button data-act="play" class="rc-play"></button>
@@ -69,6 +70,7 @@
       <button data-tab="pitch" data-i18n="tabs.pitch"></button>
       <button data-tab="players" data-i18n="tabs.players"></button>
       <button data-tab="rules" data-i18n="tabs.rules"></button>
+      <button data-tab="tactics" data-i18n="tabs.tactics"></button>
     </nav>
 
     <section class="tab" id="tab-pitch">
@@ -80,6 +82,11 @@
       <div class="list" id="rule-list"></div>
       <article class="card" id="rule-card"></article>
       <div class="list" id="rule-todo"></div>
+    </section>
+
+    <section class="tab" id="tab-tactics" hidden>
+      <div class="list" id="tactic-list"></div>
+      <article class="card" id="tactic-card"></article>
     </section>
 
     <section class="tab" id="tab-players" hidden>
@@ -95,6 +102,7 @@
   <script src="js/pitch.js"></script>
   <script src="js/players.js"></script>
   <script src="js/rules.js"></script>
+  <script src="js/tactics.js"></script>
   <script src="js/main.js"></script>
 </body>
 </html>

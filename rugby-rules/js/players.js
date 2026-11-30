@@ -140,8 +140,9 @@
     },
   ];
 
-  const JERSEY = ['#2563eb', '#dc2626'];
-  const JERSEY_DARK = ['#1e3a8a', '#7f1d1d'];
+  // blue, red, referee
+  const JERSEY = ['#2563eb', '#dc2626', '#1f2937'];
+  const JERSEY_DARK = ['#1e3a8a', '#7f1d1d', '#0b0f19'];
 
   // ---- state ----------------------------------------------------------------
   const players = [];
@@ -266,6 +267,7 @@
     seg(0.04, 0.3, 0.26, JERSEY_DARK[p.team]);  // socks / legs
     seg(0.3, 0.48, 0.36, '#111827');            // shorts
     seg(0.5, 0.8, 0.46, JERSEY[p.team]);        // jersey
+    if (p.arms) drawArms(ctx, cam, p, s);
     const head = at(0.92);
     ctx.fillStyle = '#e0b48c';
     ctx.beginPath(); ctx.arc(head[0], head[1], Math.max(1.5, 0.12 * s), 0, Math.PI * 2); ctx.fill();
@@ -283,7 +285,7 @@
       ctx.fillStyle = '#fff';
       ctx.font = `700 ${em.hi ? 13 : 11}px system-ui, sans-serif`;
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(String(p.n), bx, by + 0.5);
+      ctx.fillText(String(p.label || p.n), bx, by + 0.5);
       if ((labelMode === 'names' || em.hi) && p.team === 0) {
         const name = I18N.pos(p.n).name;
         ctx.font = '600 11px system-ui, sans-serif';
@@ -295,6 +297,45 @@
       }
     }
     ctx.globalAlpha = 1;
+  }
+
+  // Arms as world-space [shoulder, elbow, hand] chains (used by the referee).
+  function drawArms(ctx, cam, p, s) {
+    ctx.lineCap = 'round';
+    for (const chain of p.arms) {
+      const pts = chain.map((q) => cam.project(q));
+      if (pts.some((q) => !q)) continue;
+      const w = Math.max(2.5, 0.14 * s);
+      const path = () => {
+        ctx.beginPath();
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        ctx.lineTo(pts[1][0], pts[1][1]);
+        ctx.lineTo(pts[2][0], pts[2][1]);
+      };
+      // light halo so the signal reads against grass and bodies
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.lineWidth = w + 2.5;
+      path(); ctx.stroke();
+      ctx.strokeStyle = JERSEY[p.team];
+      ctx.lineWidth = w;
+      path(); ctx.stroke();
+      ctx.fillStyle = '#e0b48c';
+      ctx.beginPath();
+      ctx.arc(pts[2][0], pts[2][1], Math.max(2, 0.07 * s), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // card or flag in the higher hand
+    if (p.prop) {
+      const hands = p.arms.map((c) => cam.project(c[2])).filter(Boolean);
+      if (!hands.length) return;
+      const h = hands.reduce((a, b) => (b[1] < a[1] ? b : a));
+      const w = Math.max(5, 0.16 * s), hh = Math.max(7, 0.22 * s);
+      ctx.fillStyle = p.prop;
+      ctx.strokeStyle = '#111827';
+      ctx.lineWidth = 1;
+      ctx.fillRect(h[0] - w / 2, h[1] - hh, w, hh);
+      ctx.strokeRect(h[0] - w / 2, h[1] - hh, w, hh);
+    }
   }
 
   function drawBall(ctx, cam, pos) {

@@ -22,18 +22,30 @@ python3 -m http.server 8000   # then http://localhost:8000
   highlight on the pitch.
 - **Formations**: positions overview, scrum, lineout, with an optional
   opposition side and animated transitions.
-- **Rules**: ten animated, step-by-step scenes: forward pass, knock-on,
+- **Rules**: twenty animated, step-by-step scenes: forward pass, knock-on,
   tackle, ruck and offside, maul, lineout, offside at kicks (the 10-metre
-  law), kick-off, penalty options and advantage, and try and conversion. Each step has a caption and a
-  legal/infringement verdict. Ground overlays show passer lines, offside lines
-  and the conversion line.
+  law), kick-off, penalty options and advantage, try and conversion, scrum,
+  foul play and cards, in-goal and drop-outs, the mark, touch and quick
+  throw-in, free kick vs penalty, players on the ground, offside in open play,
+  drop goal and penalty try, and ball/team/time/officials. Each step has a
+  caption and a legal/infringement verdict. Ground overlays show passer lines,
+  offside lines and the conversion line.
+- **Tactics**: animated plays in the same scene format: draw and pass (2 v 1),
+  wraparound (loop), cross-field kick, box kick, blitz vs drift defence. Steps
+  are tagged "key moment" or "risk".
+- **Referee**: in every scene, following play and making the official signals
+  with animated arms (penalty, free kick, advantage, scrum, lineout, try,
+  penalty try, knock-on, forward pass, throw not straight, not releasing,
+  22 m drop-out, whistle, yellow card). Assistant referees raise their flags.
+  The caption names the current signal. Run `Rules.checkPasses()` in the
+  console to list any pass that goes forward outside a step marked as a foul.
 
 Polish / English UI: the PL | EN switch sits top-right. The choice is saved in
 localStorage; the first visit follows the browser language. UI strings are in
 `js/i18n.js` and Polish content is in `js/lang-pl.js`, overlaid by id on the
 English data.
 
-Deep links: `#lang=pl`, `#rule=ruck&step=3`, `#zone=twentytwo`, `#f=scrum`, `#f=lineout&p=2`,
+Deep links: `#lang=pl`, `#rule=ruck&step=3`, `#tactic=loop`, `#zone=twentytwo`, `#f=scrum`, `#f=lineout&p=2`,
 `#f=overview&opp=1&g=backrow`, `#v=top`.
 
 ## Layout
@@ -44,23 +56,7 @@ Deep links: `#lang=pl`, `#rule=ruck&step=3`, `#zone=twentytwo`, `#f=scrum`, `#f=
 | `js/pitch.js` | pitch geometry, line markings, zone content |
 | `js/players.js` | positions, groups, formations, player rendering |
 | `js/rules.js` | rule scenes (actors, steps, ball, overlays) and playback |
+| `js/tactics.js` | tactic scenes, played by the same engine |
 | `js/i18n.js` | UI strings, language switching |
 | `js/lang-pl.js` | Polish content (zones, positions, groups, formations, rules) |
 | `js/main.js` | render loop and UI |
-
-## TODO rules
-
-These are listed in the app as "Planned". Numbers are World Rugby law numbers.
-
-- [ ] Scrum (19): engage sequence, feed, hooking, collapsing and wheeling
-- [ ] Foul play & cards (9): high, tip, no-arms and late tackles, obstruction,
-      yellow card / sin bin, red card
-- [ ] In-goal & drop-outs (21, 12): held up, touchdown, touch-in-goal, 22 m and
-      goal-line drop-outs (check the current law text first)
-- [ ] Mark (17)
-- [ ] Touch & quick throw-in (18): when the ball or carrier is in touch
-- [ ] Free kick vs penalty (20)
-- [ ] Players on the ground (13)
-- [ ] Offside in open play (10): in front of a teammate, accidental offside
-- [ ] Drop goal & penalty try (8)
-- [ ] Ball, team, time, officials (2–6): text-only reference card

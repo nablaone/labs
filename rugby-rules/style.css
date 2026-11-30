@@ -339,7 +339,7 @@ body.mode-rules .formation-row { display: none; }
 .rc-progress { height: 3px; background: rgba(255,255,255,.12); border-radius: 2px; overflow: hidden; }
 .rc-progress i { display: block; height: 100%; width: 0; background: var(--accent); }
 
-#rule-list .num {
+#rule-list .num, #tactic-list .num {
   font-style: normal;
   font-weight: 700;
   font-size: 12px;
@@ -350,7 +350,7 @@ body.mode-rules .formation-row { display: none; }
   border: 1px solid var(--line);
   flex: none;
 }
-#rule-list .item.active .num { background: var(--accent); color: #111; border-color: var(--accent); }
+#rule-list .item.active .num, #tactic-list .item.active .num { background: var(--accent); color: #111; border-color: var(--accent); }
 
 .steps-h {
   margin: 14px 0 6px;
@@ -409,3 +409,19 @@ body.mode-rules .formation-row { display: none; }
   border-radius: 999px;
   padding: 1px 7px;
 }
+
+.signal {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255,255,255,.1);
+  color: #e5e7eb;
+}
+.signal::before { content: "🧍 "; }
+.signal:empty { display: none; }
+
+.verdict.key { background: rgba(255,214,10,.16); color: var(--accent); }
+.verdict.risk { background: rgba(249,115,22,.2); color: #fb923c; }
+.steps li.key::before { background: rgba(255,214,10,.25); color: var(--accent); }
+.steps li.risk::before { background: rgba(249,115,22,.3); color: #fb923c; }

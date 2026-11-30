@@ -12,6 +12,7 @@
     tab: 'pitch',
     zone: 'overview',
     rule: 'forwardpass',
+    tactic: 'drawpass',
     player: null,   // selected position number (1–15)
     group: 'all',
     labels: 'numbers',
@@ -39,7 +40,7 @@
     cam.tick(dt);
     cam.update(W, H);
     Players.update(dt);
-    const rules = state.tab === 'rules';
+    const rules = isScene(state.tab);
     if (rules) Rules.update(dt);
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -114,9 +115,9 @@
   function setTab(tab) {
     const was = state.tab;
     state.tab = tab;
-    document.body.classList.toggle('mode-rules', tab === 'rules');
-    $('#rule-caption').hidden = tab !== 'rules';
-    if ((was === 'rules') !== (tab === 'rules')) Players.setHidden(tab === 'rules');
+    document.body.classList.toggle('mode-rules', isScene(tab));
+    $('#rule-caption').hidden = !isScene(tab);
+    if (isScene(was) !== isScene(tab)) Players.setHidden(isScene(tab));
     $$('.tabs button[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
     $$('.tab').forEach((s) => (s.hidden = s.id !== 'tab-' + tab));
   }
@@ -124,10 +125,33 @@
     setTab(b.dataset.tab);
     if (b.dataset.tab === 'pitch') selectZone(state.zone);
     if (b.dataset.tab === 'rules') selectRule(state.rule);
+    if (b.dataset.tab === 'tactics') selectRule(state.tactic);
   }));
 
-  // ---- rules tab --------------------------------------------------------------
+  // ---- rules & tactics tabs (animated scenes) ------------------------------------
   const progressBar = $('#rule-caption .rc-progress i');
+  // which tab shows which scenes, where they are listed and described
+  const SCENES = {
+    rules: { el: '#rule-list', card: '#rule-card', key: 'rule' },
+    tactics: { el: '#tactic-list', card: '#tactic-card', key: 'tactic' },
+  };
+  function isScene(tab) { return tab in SCENES; }
+  const sceneTab = () => SCENES[isScene(state.tab) ? state.tab : 'rules'];
+  const cardFor = (r) => SCENES[r.kind === 'tactics' ? 'tactics' : 'rules'].card;
+
+  function buildTacticList() {
+    const list = $('#tactic-list');
+    list.innerHTML = '';
+    Tactics.LIST.forEach((r, i) => {
+      const tr = I18N.rule(r);
+      const b = document.createElement('button');
+      b.className = 'item';
+      b.dataset.rule = r.id;
+      b.innerHTML = `<i class="num">${i + 1}</i><span>${tr.title}</span><small>${I18N.lang === 'pl' ? r.title : r.pl}</small>`;
+      b.addEventListener('click', () => selectRule(r.id));
+      list.appendChild(b);
+    });
+  }
 
   function buildRuleList() {
     const list = $('#rule-list');
@@ -142,6 +166,7 @@
       list.appendChild(b);
     });
     const todo = $('#rule-todo');
+    todo.hidden = !Rules.TODO.length;
     todo.innerHTML = `<h3 class="list-h">${t('rules.planned')}</h3>`;
     Rules.TODO.forEach((r) => {
       const b = document.createElement('button');
@@ -155,8 +180,9 @@
   }
 
   function selectRule(id) {
-    state.rule = id;
-    $$('#rule-list .item').forEach((b) => b.classList.toggle('active', b.dataset.rule === id));
+    const sc = sceneTab();
+    state[sc.key] = id;
+    $$(sc.el + ' .item').forEach((b) => b.classList.toggle('active', b.dataset.rule === id));
     Rules.start(id);
     cam.flyTo(Rules.rule.view);
     renderRuleCard();
@@ -166,7 +192,8 @@
     const r = Rules.rule;
     if (!r) return;
     const tr = I18N.rule(r);
-    $('#rule-card').innerHTML = `
+    const card = cardFor(r);
+    $(card).innerHTML = `
       <h2>${tr.title}</h2>
       <p class="pl">${altName(r.title, r.pl)}</p>
       ${tr.summary.map((p) => `<p>${p}</p>`).join('')}
@@ -176,7 +203,7 @@
         const v = r.steps[i].verdict;
         return `<li data-i="${i}" class="${v || ''}">${c}</li>`;
       }).join('')}</ol>`;
-    $$('#rule-card .steps li').forEach((li) => li.addEventListener('click', () => Rules.goto(+li.dataset.i)));
+    $$(card + ' .steps li').forEach((li) => li.addEventListener('click', () => Rules.goto(+li.dataset.i)));
     updateRuleStep();
   }
 
@@ -189,12 +216,15 @@
     cap.querySelector('.rc-step').textContent = `${i + 1} / ${r.steps.length}`;
     const v = cap.querySelector('.verdict');
     v.className = 'verdict ' + (s.verdict || '');
-    v.textContent = s.verdict === 'ok' ? '✓ ' + t('rules.ok') : s.verdict === 'foul' ? '✗ ' + t('rules.foul') : '';
+    const icon = { ok: '✓', foul: '✗', key: '★', risk: '⚠' }[s.verdict];
+    v.textContent = icon ? `${icon} ${t('rules.' + s.verdict)}` : '';
     cap.querySelector('.rc-text').textContent = I18N.rule(r).captions[i];
+    const sig = Rules.signal;
+    cap.querySelector('.signal').textContent = sig === 'none' ? '' : `${t('rules.ref')}: ${t('rules.signals.' + sig)}`;
     const play = cap.querySelector('.rc-play');
     play.textContent = Rules.playing ? '⏸' : '▶';
     play.title = t(Rules.playing ? 'rules.pause' : 'rules.play');
-    $$('#rule-card .steps li').forEach((li) => {
+    $$(cardFor(r) + ' .steps li').forEach((li) => {
       const k = +li.dataset.i;
       li.classList.toggle('current', k === i);
       li.classList.toggle('done', k < i);
@@ -370,6 +400,8 @@
     buildRoster();
     buildFormations();
     buildRuleList();
+    buildTacticList();
+    $$('#tactic-list .item').forEach((b) => b.classList.toggle('active', b.dataset.rule === state.tactic));
     $$('#rule-list .item').forEach((b) => b.classList.toggle('active', b.dataset.rule === state.rule));
     renderRuleCard();
     $('#formation-text').innerHTML = I18N.formation(Players.formation).text;
@@ -386,12 +418,13 @@
   setFormation('overview', false);
   selectZone('overview');
 
-  // Deep links: #lang=pl | #rule=ruck&step=3 | #zone=tryline | #f=scrum&opp=1&p=9 | #g=forwards | #v=top
+  // Deep links: #lang=pl | #rule=ruck&step=3 | #tactic=loop | #zone=tryline | #f=scrum&opp=1&p=9 | #g=forwards | #v=top
   function applyHash() {
     const h = new URLSearchParams(location.hash.slice(1));
     if (h.has('lang')) I18N.setLang(h.get('lang'));
     if (h.has('zone')) { setTab('pitch'); selectZone(h.get('zone')); }
     if (h.has('rule')) { setTab('rules'); selectRule(h.get('rule')); }
+    if (h.has('tactic')) { setTab('tactics'); selectRule(h.get('tactic')); }
     if (h.has('step') && Rules.rule) Rules.goto(+h.get('step') - 1);
     if (h.has('f') || h.has('opp')) {
       setFormation(h.get('f') || Players.formation.id, true);
