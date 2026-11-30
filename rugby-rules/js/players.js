@@ -247,8 +247,9 @@
 
   function drawPlayer(ctx, cam, p, em, t, labelMode) {
     const dir = p.team ? -1 : 1;
-    const base = cam.project([p.x, 0, p.z]);
-    const top = cam.project([p.x + dir * p.lean, p.h, p.z]);
+    const y0 = p.y || 0; // lifted jumpers stand above the ground
+    const base = cam.project([p.x, y0, p.z]);
+    const top = cam.project([p.x + dir * p.lean, y0 + p.h, p.z]);
     if (!base || !top) return;
     const s = cam.f / base[2]; // px per metre
     const alpha = p.alpha * (em.dim ? 0.3 : 1);

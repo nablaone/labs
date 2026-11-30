@@ -21,6 +21,7 @@
       rules: {
         ok: 'Legal', foul: 'Infringement', steps: 'Steps',
         play: 'Play', pause: 'Pause', prev: 'Previous step', next: 'Next step', replay: 'Replay',
+        planned: 'Planned', todo: 'TODO', law: 'Law',
       },
     },
     pl: {
@@ -39,6 +40,7 @@
       rules: {
         ok: 'Zgodnie z przepisami', foul: 'Przewinienie', steps: 'Kroki',
         play: 'Odtwórz', pause: 'Pauza', prev: 'Poprzedni krok', next: 'Następny krok', replay: 'Od początku',
+        planned: 'W planach', todo: 'do zrobienia', law: 'Przepis',
       },
     },
   };

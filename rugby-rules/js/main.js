@@ -67,6 +67,7 @@
     }
     items.sort((a, b) => b.depth - a.depth);
     for (const it of items) if (it.depth > cam.near) it.draw(ctx);
+    if (rules) Rules.drawLabels(ctx, cam);
 
     requestAnimationFrame(frame);
   }
@@ -139,6 +140,17 @@
       b.innerHTML = `<i class="num">${i + 1}</i><span>${tr.title}</span><small>${I18N.lang === 'pl' ? r.title : r.pl}</small>`;
       b.addEventListener('click', () => selectRule(r.id));
       list.appendChild(b);
+    });
+    const todo = $('#rule-todo');
+    todo.innerHTML = `<h3 class="list-h">${t('rules.planned')}</h3>`;
+    Rules.TODO.forEach((r) => {
+      const b = document.createElement('button');
+      b.className = 'item todo';
+      b.disabled = true;
+      b.title = `${t('rules.law')} ${r.law}`;
+      const [main, alt] = I18N.lang === 'pl' ? [r.pl, r.title] : [r.title, r.pl];
+      b.innerHTML = `<i class="num"></i><span>${main}<small class="alt">${alt} · ${t('rules.law')} ${r.law}</small></span><small class="todo-badge">${t('rules.todo')}</small>`;
+      todo.appendChild(b);
     });
   }
 

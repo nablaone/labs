@@ -22,8 +22,9 @@ python3 -m http.server 8000   # then http://localhost:8000
   highlight on the pitch.
 - **Formations**: positions overview, scrum, lineout, with an optional
   opposition side and animated transitions.
-- **Rules**: animated, step-by-step scenes: forward pass, knock-on, tackle,
-  ruck and offside, and try and conversion. Each step has a caption and a
+- **Rules**: ten animated, step-by-step scenes: forward pass, knock-on,
+  tackle, ruck and offside, maul, lineout, offside at kicks (the 10-metre
+  law), kick-off, penalty options and advantage, and try and conversion. Each step has a caption and a
   legal/infringement verdict. Ground overlays show passer lines, offside lines
   and the conversion line.
 
@@ -47,5 +48,19 @@ Deep links: `#lang=pl`, `#rule=ruck&step=3`, `#zone=twentytwo`, `#f=scrum`, `#f=
 | `js/lang-pl.js` | Polish content (zones, positions, groups, formations, rules) |
 | `js/main.js` | render loop and UI |
 
-Next rules to add: maul, scrum and lineout laws, kick-off and restarts,
-penalties and advantage, offside in general play and from kicks.
+## TODO rules
+
+These are listed in the app as "Planned". Numbers are World Rugby law numbers.
+
+- [ ] Scrum (19): engage sequence, feed, hooking, collapsing and wheeling
+- [ ] Foul play & cards (9): high, tip, no-arms and late tackles, obstruction,
+      yellow card / sin bin, red card
+- [ ] In-goal & drop-outs (21, 12): held up, touchdown, touch-in-goal, 22 m and
+      goal-line drop-outs (check the current law text first)
+- [ ] Mark (17)
+- [ ] Touch & quick throw-in (18): when the ball or carrier is in touch
+- [ ] Free kick vs penalty (20)
+- [ ] Players on the ground (13)
+- [ ] Offside in open play (10): in front of a teammate, accidental offside
+- [ ] Drop goal & penalty try (8)
+- [ ] Ball, team, time, officials (2–6): text-only reference card

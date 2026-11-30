@@ -7,8 +7,31 @@
   'use strict';
   const { fillPoly, strokeSeg, splitLine, groundCircle } = R3;
 
-  const POSE = { stand: [1.85, 0], bind: [1.15, 0.5], down: [0.32, 1.6], crouch: [1.45, 0.3] };
+  // [height, forward lean, lift above ground] in metres
+  const POSE = { stand: [1.85, 0, 0], bind: [1.15, 0.5, 0], down: [0.32, 1.6, 0], crouch: [1.45, 0.3, 0], jump: [1.85, 0, 1.2] };
   const C = { white: 'rgba(255,255,255,0.9)', ok: '#22c55e', foul: '#ef4444', blue: '#60a5fa', red: '#f87171', gold: '#ffd60a' };
+
+  // Offside lines for a ruck or maul: blue at x = bx, red at x = rx.
+  const off = (bx, rx, z0, z1, lzb, lzr) => [
+    { type: 'line', a: [bx, z0], b: [bx, z1], color: C.blue, dash: [1, 0.6], label: 'blueLine', labelAt: [bx, lzb] },
+    { type: 'line', a: [rx, z0], b: [rx, z1], color: C.red, dash: [1, 0.6], label: 'redLine', labelAt: [rx, lzr] },
+  ];
+  const RUCK_LINES = off(-2.0, 2.0, -18, 6, -16, -17.6);
+  const MAUL_LINES_1 = off(38.0, 42.3, -35, -21, -33.5, -34.5);
+  const MAUL_LINES_2 = off(42.0, 46.3, -35, -21, -33.5, -34.5);
+
+  const NAMED = {
+    lines: RUCK_LINES,
+    lineout: [
+      { type: 'line', a: [0, -35.5], b: [0, -16], color: C.white, dash: [0.8, 0.6], label: 'touch', labelAt: [0, -33.5] },
+      { type: 'line', a: [-5, -30], b: [5, -30], color: C.gold, dash: [0.8, 0.5], label: 'five', labelAt: [-5, -30] },
+      { type: 'line', a: [-5, -20], b: [5, -20], color: C.gold, dash: [0.8, 0.5], label: 'fifteen', labelAt: [-5, -20] },
+    ],
+    kickoff: [
+      { type: 'line', a: [0, -30], b: [0, 30], color: C.blue, dash: [1, 0.6], label: 'kickers', labelAt: [0, -26] },
+      { type: 'line', a: [10, -30], b: [10, 30], color: C.red, dash: [1, 0.6], label: 'receivers', labelAt: [10, -22] },
+    ],
+  };
 
   const RULES = [
     {
@@ -139,6 +162,179 @@
       ],
     },
     {
+      id: 'maul',
+      title: 'Maul', pl: 'Maul',
+      view: { target: [42, 0.6, -28], yaw: 1.95, pitch: 0.6, dist: 17 },
+      summary: [
+        'A <b>maul</b> forms when the ball carrier is held by one or more opponents and one or more of the carrier’s teammates bind on — at least three players, all on their feet, with the ball off the ground.',
+        'The team with the ball may drive forward. Offside lines run through the hindmost foot of each team’s last player in the maul; players joining must come in from behind that foot, not from the side.',
+        'If the maul stops, the referee calls “use it” and the ball must be played within 5 seconds.',
+      ],
+      facts: [['Minimum', '3 players: carrier, opponent, teammate'], ['Joining from the side', 'penalty'], ['Collapsing it', 'penalty'], ['Ball not used', 'scrum to the team not in possession at the start']],
+      labels: { blueLine: 'blue offside line', redLine: 'red offside line', pen: 'Penalty – blue' },
+      actors: {
+        b4: [0, 4, 40, -28], b1: [0, 1, 39.2, -29.2], b3: [0, 3, 39.2, -26.8], b8: [0, 8, 37, -27], b6: [0, 6, 37, -29.5], b9: [0, 9, 36.5, -23],
+        r5: [1, 5, 41.6, -28], r4: [1, 4, 42.2, -26.4], r7: [1, 7, 44.5, -31.5],
+      },
+      ball: { holder: 'b4' },
+      steps: [
+        { dur: 0.3, focus: ['b4'] },
+        { dur: 0.8, verdict: 'ok', focus: ['b4', 'r5', 'b1', 'b3'],
+          do: { r5: [40.8, -28, 'bind'], b1: [39.4, -28.6, 'bind'], b3: [39.4, -27.4, 'bind'] } },
+        { dur: 0.8, verdict: 'ok', do: { b8: [38.6, -28, 'bind'], b6: [38.6, -29.2, 'bind'], r4: [41.6, -27.3, 'bind'] }, show: [MAUL_LINES_1] },
+        { dur: 2.0, verdict: 'ok', focus: ['b8'], ball: { pass: 'b8', arc: 0.1 },
+          do: { b4: [44, -28], b1: [43.4, -28.6], b3: [43.4, -27.4], b8: [42.6, -28], b6: [42.6, -29.2], r5: [44.8, -28], r4: [45.6, -27.3], b9: [40.5, -24.5], r7: [47, -31.5] },
+          show: [MAUL_LINES_2] },
+        { dur: 0.9, verdict: 'foul', focus: ['r7'], do: { r7: [43.6, -29.9, 'bind'] },
+          show: [MAUL_LINES_2, { type: 'arrow', a: [46.5, -32.5], b: [44, -30.4], color: C.foul }, { type: 'mark', at: [43.6, -30.6], color: C.foul, label: 'pen' }] },
+        { dur: 1.0, verdict: 'ok', focus: ['b9'], ball: { pass: 'b9', arc: 0.3 }, do: { b9: [41, -25.6] } },
+      ],
+      captions: [
+        'Blue 4 has caught the lineout ball near red’s try line.',
+        'Red 5 holds the carrier; blue 1 and 3 bind on → a maul.',
+        'More players join from behind the hindmost foot. Each team now has an offside line.',
+        'The ball is moved to the back and the maul drives forward.',
+        'Red 7 joins from the side, in front of the hindmost foot → penalty to blue (the referee may play advantage).',
+        'The maul stops: “use it!” — blue 9 takes the ball out within 5 seconds.',
+      ],
+    },
+    {
+      id: 'lineout',
+      title: 'Lineout', pl: 'Aut',
+      view: { target: [-0.5, 1.2, -27.5], yaw: 2.55, pitch: 0.45, dist: 20 },
+      summary: [
+        'A <b>lineout</b> restarts play after the ball goes into touch. Each team forms a line between the 5 m and 15 m lines, with a 1 m gap down the middle: the <b>line of touch</b>.',
+        'The throw must go <b>straight</b> down the line of touch and travel at least 5 m. Jumpers may be lifted and supported, and must be brought back down safely.',
+      ],
+      facts: [['Not straight', 'opponents choose: lineout or scrum'], ['Throw', 'at least 5 m'], ['Gap between lines', '1 m']],
+      labels: { touch: 'line of touch', five: '5 m', fifteen: '15 m', crooked: 'Not straight' },
+      actors: {
+        b2: [0, 2, 0.3, -35.7], b1: [0, 1, -0.6, -28.4], b4: [0, 4, -0.6, -27.4], b3: [0, 3, -0.6, -26.4], b6: [0, 6, -0.6, -24.4], b8: [0, 8, -0.6, -22.4], b9: [0, 9, -2.6, -19],
+        r1: [1, 1, 0.6, -28.4], r4: [1, 4, 0.6, -27.4], r3: [1, 3, 0.6, -26.4], r6: [1, 6, 0.6, -24.4], r8: [1, 8, 0.6, -22.4],
+      },
+      ball: { holder: 'b2' },
+      steps: [
+        { dur: 0.3, focus: ['b2'], show: 'lineout' },
+        { dur: 0.8, focus: ['b4', 'b1', 'b3'], do: { b4: [-0.6, -27.4, 'jump'], b1: [-0.6, -28.1, 'crouch'], b3: [-0.6, -26.7, 'crouch'] }, show: 'lineout' },
+        { dur: 0.9, verdict: 'ok', focus: ['b4'], ball: { pass: 'b4', arc: 1.2 },
+          show: ['lineout', { type: 'arrow', a: [0, -34.5], b: [0, -28.2], color: C.ok }] },
+        { dur: 0.9, verdict: 'ok', focus: ['b9'], ball: { pass: 'b9', arc: 0.6 }, do: { b4: [-0.6, -27.4, 'stand'], b1: [-0.6, -28.4, 'stand'], b3: [-0.6, -26.4, 'stand'] } },
+        { dur: 0.8, focus: ['b2', 'b4'], ball: { holder: 'b2' }, do: { b4: [-0.6, -27.4, 'jump'], b1: [-0.6, -28.1, 'crouch'], b3: [-0.6, -26.7, 'crouch'] }, show: 'lineout' },
+        { dur: 1.0, verdict: 'foul', ball: { to: [-2.6, 0.12, -27], arc: 3.2 },
+          show: ['lineout', { type: 'arrow', a: [0, -34.5], b: [-2.4, -27.3], color: C.foul }, { type: 'mark', at: [-2.6, -27], color: C.foul, label: 'crooked' }] },
+      ],
+      captions: [
+        'Lines 1 m apart either side of the line of touch, between the 5 m and 15 m lines.',
+        'Blue 4 is lifted by teammates 1 and 3.',
+        'The throw goes straight down the line of touch and is caught at the top of the jump. Legal.',
+        'The jumper is lowered safely and the ball goes to the scrum-half.',
+        'Another throw…',
+        'It drifts towards blue’s side → not straight. Red chooses: their own lineout throw or a scrum.',
+      ],
+    },
+    {
+      id: 'kickoffside',
+      title: 'Offside at kicks', pl: 'Spalony przy kopnięciu',
+      view: { target: [13, 0, 4], yaw: 1.57, pitch: 0.95, dist: 55 },
+      summary: [
+        'When a teammate kicks, every player <b>in front of the kicker</b> is offside. They may not move towards the ball or play it until they are put onside.',
+        '<b>10-metre law:</b> an offside player within 10 m of where the ball lands (or of the opponent waiting to catch it) must retreat at once.',
+        'A player is put onside when the kicker — or a teammate who was level with or behind the kicker — runs past them. Some actions by the opponents also put them onside, e.g. running 5 m with the ball.',
+      ],
+      facts: [['Sanction', 'penalty to the opponents'], ['Inside the 10 m zone', 'retreat at once'], ['Put onside by', 'the kicker or an onside teammate running past']],
+      labels: { kicker: 'kicker', ten: '10 m', pen: 'Penalty – red' },
+      actors: {
+        b10: [0, 10, -5, 0], b13: [0, 13, 2, 9], b12: [0, 12, -8, 6], b11: [0, 11, -9, -10],
+        r15: [1, 15, 34, 2], r14: [1, 14, 26, 22], r11: [1, 11, 26, -18],
+      },
+      ball: { holder: 'b10' },
+      steps: [
+        { dur: 0.3, focus: ['b10', 'b13'], show: [{ type: 'line', a: [-5, -14], b: [-5, 18], color: C.blue, dash: [1, 0.6], label: 'kicker', labelAt: [-5, -12] }] },
+        { dur: 1.8, focus: ['r15'], ball: { pass: 'r15', arc: 16 }, do: { r15: [32, 3], b10: [-3, 0], b12: [-4, 6], b11: [-5, -10] },
+          show: [{ type: 'ring', at: [32, 3], r: 10, color: C.red, label: 'ten' }] },
+        { dur: 1.2, verdict: 'foul', focus: ['b13'], do: { b13: [24, 7] },
+          show: [{ type: 'ring', at: [32, 3], r: 10, color: C.red, label: 'ten' }, { type: 'mark', at: [24, 7], color: C.foul, label: 'pen' }] },
+        { dur: 1.2, verdict: 'ok', focus: ['b13'], do: { b13: [6, 9] }, show: [{ type: 'ring', at: [32, 3], r: 10, color: C.red, label: 'ten' }] },
+        { dur: 1.4, verdict: 'ok', focus: ['b12', 'b13'], do: { b12: [9, 7.5], b10: [4, 1] },
+          show: [{ type: 'ring', at: [32, 3], r: 10, color: C.red }, { type: 'arrow', a: [-4, 6], b: [9, 7.5], color: C.blue }] },
+        { dur: 1.2, verdict: 'ok', focus: ['b13'], do: { b13: [17, 8.5], b12: [15, 6.5], b10: [8, 1] } },
+      ],
+      captions: [
+        'Blue 10 is about to kick. Blue 13 is in front of the kicker.',
+        'The kick lands near red 15. Offside players within 10 m of that spot must retreat at once.',
+        'Blue 13 chases into the 10 m zone while offside → penalty to red.',
+        'Done right: blue 13 stays out of the zone and waits.',
+        'Blue 12 started behind the kicker. As 12 runs past, 13 is put onside.',
+        'Now blue 13 may chase and pressure the catcher.',
+      ],
+    },
+    {
+      id: 'kickoff',
+      title: 'Kick-off', pl: 'Rozpoczęcie gry',
+      view: { target: [8, 0, 0], yaw: 1.75, pitch: 0.6, dist: 52 },
+      summary: [
+        'Each half, and play after every score, starts with a <b>kick-off</b>: a drop kick from the centre of the halfway line. After a score, the team that conceded kicks off.',
+        'The kicking team must be behind the ball when it is kicked; the receivers must be on or behind their 10 m line. The ball must reach the receivers’ 10 m line, unless they play it first.',
+      ],
+      facts: [['Kick', 'drop kick from the centre'], ['Too short', 'receivers choose: scrum at the centre or re-kick'], ['Straight into touch', 'lineout at halfway, scrum or re-kick']],
+      labels: { kickers: 'kickers behind the ball', receivers: 'receivers behind 10 m', short: 'short of 10 m', options: 'Scrum – red put-in, or re-kick' },
+      actors: {
+        b10: [0, 10, -1, 0], b4: [0, 4, -3, 7], b5: [0, 5, -3, -7], b6: [0, 6, -4, 16], b7: [0, 7, -4, -16],
+        r4: [1, 4, 14, 5], r5: [1, 5, 14, -4], r10: [1, 10, 22, -12], r12: [1, 12, 22, 12], r15: [1, 15, 34, 0],
+      },
+      ball: { holder: 'b10' },
+      steps: [
+        { dur: 0.3, focus: ['b10'], show: 'kickoff' },
+        { dur: 1.7, verdict: 'ok', focus: ['r4'], ball: { pass: 'r4', arc: 14 },
+          do: { r4: [21, 5], b4: [7, 7], b5: [7, -6], b6: [5, 15], b7: [5, -15], b10: [2, 0] }, show: 'kickoff' },
+        { dur: 1.2, focus: ['b10'], ball: { holder: 'b10' },
+          do: { r4: [14, 5], b4: [-3, 7], b5: [-3, -7], b6: [-4, 16], b7: [-4, -16], b10: [-1, 0] }, show: 'kickoff' },
+        { dur: 1.2, verdict: 'foul', ball: { to: [6, 0.12, 3], arc: 5 }, do: { b4: [4, 7], b5: [4, -6], b10: [1, 0] },
+          show: ['kickoff', { type: 'mark', at: [6, 3], color: C.foul, label: 'short' }] },
+        { dur: 0.6, verdict: 'foul', show: ['kickoff', { type: 'mark', at: [0, 0], color: C.foul, label: 'options' }] },
+      ],
+      captions: [
+        'Blue kicks off. The kickers stay behind the ball; red waits behind its 10 m line.',
+        'Drop kick from the centre — the ball travels past the 10 m line. Legal.',
+        'Again, with a kick that is too short…',
+        'The ball lands before the 10 m line, and no red player touched it.',
+        'Red chooses: a scrum at the centre (red put-in) or a re-kick.',
+      ],
+    },
+    {
+      id: 'penalty',
+      title: 'Penalty & advantage', pl: 'Karny i korzyść',
+      view: { target: [37, 1, -14], yaw: 2.3, pitch: 0.5, dist: 50 },
+      summary: [
+        'After an infringement the referee may play <b>advantage</b>: if the non-offending team could gain from carrying on, play continues. If no real advantage comes, play returns to the mark.',
+        'At a <b>penalty</b> the offending team must retreat 10 m towards its own goal line. The non-offending team chooses how to restart.',
+      ],
+      facts: [['Kick at goal', '3 points'], ['Kick to touch', 'lineout where it goes out, own throw'], ['Tap and go', 'quick restart'], ['Scrum', 'also an option']],
+      labels: { pen: 'Penalty – blue', ten: '10 m', three: '+3', lineout: 'Lineout – blue throws in' },
+      actors: {
+        b10: [0, 10, 28.6, -10], b9: [0, 9, 27, -5], b12: [0, 12, 24, -16],
+        r10: [1, 10, 34, -8], r12: [1, 12, 33, -14], r7: [1, 7, 32, -5], r15: [1, 15, 45, 2],
+      },
+      ball: { holder: 'b10' },
+      steps: [
+        { dur: 0.3, verdict: 'foul', show: [{ type: 'mark', at: [30, -10], color: C.foul, label: 'pen' }] },
+        { dur: 1.1, do: { r10: [40.6, -8], r12: [40.6, -14], r7: [40.6, -4] },
+          show: [{ type: 'line', a: [40, -35], b: [40, 20], color: C.red, dash: [1, 0.6], label: 'ten', labelAt: [40, -20] }] },
+        { dur: 1.6, verdict: 'ok', focus: ['b10'], ball: { from: [30.3, 0.15, -10], to: [56, 10, 0], arc: 3 }, do: { b10: [29.2, -10.4] },
+          show: [{ type: 'label', at: [50, 7, 0], label: 'three' }] },
+        { dur: 1.8, verdict: 'ok', focus: ['b10'], ball: { from: [30.3, 0.4, -10], to: [45, 1.5, -36.5], arc: 8 },
+          show: [{ type: 'mark', at: [45, -35], color: C.ok, label: 'lineout' }] },
+        { dur: 1.0, verdict: 'ok', focus: ['b10'], ball: { from: [30, 0.15, -10], pass: 'b10', arc: 0.4 }, do: { b10: [33, -10] } },
+      ],
+      captions: [
+        'Red infringes. If blue gains no advantage, the referee awards a penalty at the mark.',
+        'Red retreats 10 m towards its own goal line.',
+        'Option 1 — kick at goal: over the bar → 3 points.',
+        'Option 2 — kick to touch: the lineout is where the ball went out, and blue throws in.',
+        'Option 3 — tap and go: tap the ball with a foot and run. Blue could also choose a scrum.',
+      ],
+    },
+    {
       id: 'try',
       title: 'Try & conversion', pl: 'Przyłożenie i podwyższenie',
       view: { target: [42, 1.5, 12], yaw: 2.6, pitch: 0.32, dist: 38 },
@@ -170,12 +366,26 @@
     },
   ];
 
+  // Planned rules, shown greyed out in the list (law = World Rugby law number).
+  const TODO = [
+    { id: 'scrum', law: '19', title: 'Scrum', pl: 'Młyn' },
+    { id: 'foulplay', law: '9', title: 'Foul play & cards', pl: 'Nieczysta gra i kartki' },
+    { id: 'ingoal', law: '21, 12', title: 'In-goal & drop-outs', pl: 'Pole punktowe i wykopy' },
+    { id: 'mark', law: '17', title: 'Mark', pl: 'Mark' },
+    { id: 'touch', law: '18', title: 'Touch & quick throw-in', pl: 'Aut i szybki wrzut' },
+    { id: 'freekick', law: '20', title: 'Free kick vs penalty', pl: 'Kopnięcie wolne a karne' },
+    { id: 'ground', law: '13', title: 'Players on the ground', pl: 'Zawodnicy na ziemi' },
+    { id: 'openoffside', law: '10', title: 'Offside in open play', pl: 'Spalony w grze otwartej' },
+    { id: 'dropgoal', law: '8', title: 'Drop goal & penalty try', pl: 'Drop gol i przyłożenie karne' },
+    { id: 'basics', law: '2–6', title: 'Ball, team, time, officials', pl: 'Piłka, drużyna, czas, sędziowie' },
+  ];
+
   // ---- precompute end-of-step states --------------------------------------------
   function compile(rule) {
     if (rule.compiled) return rule.compiled;
     const init = {};
     for (const [id, [team, n, x, z, pose = 'stand']] of Object.entries(rule.actors)) {
-      init[id] = { team, n, x, z, h: POSE[pose][0], lean: POSE[pose][1] };
+      init[id] = { team, n, x, z, h: POSE[pose][0], lean: POSE[pose][1], y: POSE[pose][2] };
     }
     const ends = [];
     const balls = [];      // ball spec active during step i
@@ -189,7 +399,7 @@
       for (const id in prev) end[id] = Object.assign({}, prev[id]);
       for (const [id, [x, z, pose]] of Object.entries(s.do || {})) {
         end[id].x = x; end[id].z = z;
-        if (pose) { end[id].h = POSE[pose][0]; end[id].lean = POSE[pose][1]; }
+        if (pose) [end[id].h, end[id].lean, end[id].y] = POSE[pose];
       }
       const spec = s.ball || mode;
       const during = Object.assign({ from: ballPos }, spec);
@@ -208,6 +418,7 @@
 
   function hand(a) {
     const dir = a.team ? -1 : 1;
+    if (a.y > 0.3) return [a.x, a.y + a.h + 0.15, a.z]; // jumper: arms up
     if (a.h < 0.7) return [a.x + dir * 0.4, 0.15, a.z + 0.35];
     return [a.x + dir * 0.35, a.h * 0.55, a.z];
   }
@@ -235,7 +446,7 @@
   function start(id) {
     run.rule = RULES.find((r) => r.id === id) || RULES[0];
     compile(run.rule);
-    run.actors = Object.entries(run.rule.actors).map(([id, [team, n]]) => ({ id, team, n, x: 0, z: 0, h: 1.85, lean: 0, alpha: 1 }));
+    run.actors = Object.entries(run.rule.actors).map(([id, [team, n]]) => ({ id, team, n, x: 0, z: 0, y: 0, h: 1.85, lean: 0, alpha: 1 }));
     goto(0, true);
   }
 
@@ -272,6 +483,7 @@
       a.z = f.z + (g.z - f.z) * e;
       a.h = f.h + (g.h - f.h) * e;
       a.lean = f.lean + (g.lean - f.lean) * e;
+      a.y = f.y + (g.y - f.y) * e;
       now[a.id] = a;
     }
     run.ball = evalBall(c.balls[run.i], now, to, e, null);
@@ -289,13 +501,11 @@
   function overlaysFor(step) {
     let list = step.show || [];
     if (!Array.isArray(list)) list = [list];
-    return list.flatMap((o) => (o === 'lines' ? [
-      { type: 'line', a: [-2.0, -18], b: [-2.0, 6], color: C.blue, dash: [1, 0.6], label: 'blueLine', labelAt: [-2.0, -16] },
-      { type: 'line', a: [2.0, -18], b: [2.0, 6], color: C.red, dash: [1, 0.6], label: 'redLine', labelAt: [2.0, -17.6] },
-    ] : [o]));
+    return list.flatMap((o) => (typeof o === 'string' ? NAMED[o] : Array.isArray(o) ? o : [o]));
   }
 
   function drawOverlays(ctx, cam) {
+    labelQueue = [];
     if (!run.rule) return;
     const step = run.rule.steps[run.i];
     const labels = I18N.rule(run.rule).labels || {};
@@ -317,6 +527,17 @@
         fillPoly(ctx, cam, groundCircle(o.at[0], o.at[1], 1.2, 24));
         ctx.globalAlpha = alpha;
         label(ctx, cam, [o.at[0], 0, o.at[1]], labels[o.label] || o.label, o.color, 34);
+      } else if (o.type === 'ring') {
+        const n = 64;
+        for (let k = 0; k < n; k += 2) {
+          const a0 = (k / n) * Math.PI * 2, a1 = ((k + 1) / n) * Math.PI * 2;
+          strokeSeg(ctx, cam, [o.at[0] + Math.cos(a0) * o.r, 0.03, o.at[1] + Math.sin(a0) * o.r],
+            [o.at[0] + Math.cos(a1) * o.r, 0.03, o.at[1] + Math.sin(a1) * o.r], 0.22, 2);
+        }
+        ctx.globalAlpha = alpha * 0.14;
+        fillPoly(ctx, cam, groundCircle(o.at[0], o.at[1], o.r, 48));
+        ctx.globalAlpha = alpha;
+        if (o.label) label(ctx, cam, [o.at[0], 0, o.at[1] - o.r], labels[o.label] || o.label, o.color);
       } else if (o.type === 'label') {
         label(ctx, cam, o.at, labels[o.label] || o.label, C.gold);
       }
@@ -342,7 +563,21 @@
   }
 
   // dy: screen offset in px (marks put their label below, clear of player badges)
+  let labelQueue = [];
   function label(ctx, cam, at, text, color, dy = 0) {
+    labelQueue.push([at, text, color, dy, ctx.globalAlpha]);
+  }
+
+  function drawLabels(ctx, cam) {
+    for (const [at, text, color, dy, alpha] of labelQueue) {
+      ctx.globalAlpha = alpha;
+      drawLabel(ctx, cam, at, text, color, dy);
+    }
+    ctx.globalAlpha = 1;
+    labelQueue = [];
+  }
+
+  function drawLabel(ctx, cam, at, text, color, dy) {
     const q = cam.project(at);
     if (!q || !text) return;
     const p = [q[0], q[1] + dy];
@@ -381,8 +616,8 @@
   }
 
   window.Rules = {
-    RULES,
-    start, goto, togglePlay, update, drawGround, drawables,
+    RULES, TODO,
+    start, goto, togglePlay, update, drawGround, drawables, drawLabels,
     onStep(fn) { run.listeners.push(fn); },
     get rule() { return run.rule; },
     get step() { return run.i; },
