@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PewEdu — Inside the Shot</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="page">
+    <!-- ================= INTRO ================= -->
+    <header class="intro">
+      <div>
+        <h1>PewEdu <span>Inside the Shot</span></h1>
+        <p>A slowed-down look at what happens in the first millisecond after the trigger breaks: the primer fires, the powder burns,
+          pressure builds and pushes the bullet down the barrel and out into the air. The gun is drawn at its real size; zoom out to follow the bullet.</p>
+      </div>
+      <div class="seg" id="units" role="group" aria-label="Units">
+        <button data-u="imperial">Imperial</button>
+        <button data-u="metric" class="on">Metric</button>
+      </div>
+    </header>
+
+    <!-- ================= PARAMETERS ================= -->
+    <section class="params panel">
+      <label class="param">
+        <span class="param-head">Caliber</span>
+        <select id="caliber"></select>
+      </label>
+      <div class="param param-wide">
+        <span class="param-head">Powder <span class="pill">fictional</span> <b id="powderName"></b></span>
+        <input type="range" id="powder" min="0" max="1" step="0.01" class="spectrum" title="Burn rate: fast ◀ ▶ slow">
+      </div>
+      <div class="param param-wide">
+        <span class="param-head">Powder charge <b id="chargeVal"></b></span>
+        <input type="range" id="charge" min="0" max="50" step="0.1">
+      </div>
+      <label class="param">
+        <span class="param-head">Bullet weight</span>
+        <select id="bullet"></select>
+      </label>
+      <div class="param param-wide">
+        <span class="param-head">Barrel length <b id="barrelVal"></b></span>
+        <input type="range" id="barrel" min="2" max="30" step="0.5">
+      </div>
+    </section>
+    <p class="param-info" id="paramInfo"></p>
+
+    <!-- ================= ANIMATION ================= -->
+    <section class="stage panel">
+      <div class="narrator">
+        <div class="phase-step" id="phaseStep"></div>
+        <div>
+          <h3 id="phaseTitle">Ready</h3>
+          <p id="phaseText"></p>
+        </div>
+      </div>
+      <div class="canvas-wrap"><canvas id="sim"></canvas></div>
+      <div class="toolbar">
+        <button id="zoomOut" title="Zoom out">−</button>
+        <input type="range" id="zoom" min="-2.8" max="1" step="0.01" value="0" title="Zoom (mouse wheel or pinch on the animation)">
+        <button id="zoomIn" title="Zoom in">+</button>
+        <b id="zoomLabel" class="zoom-label"></b>
+        <button id="zoomReal" title="Draw everything at its real physical size">Real size</button>
+        <button id="zoomBarrel" title="Fit the whole barrel on screen">Whole barrel</button>
+        <button id="zoomFlight" title="Zoom out to the bullet's full flight distance">Whole flight</button>
+        <label class="inline"><input type="checkbox" id="follow" checked> Follow bullet</label>
+        <button id="calibrate" class="small" title="Match the on-screen size to your monitor">Calibrate screen…</button>
+      </div>
+      <div class="transport">
+        <button id="play" class="primary" title="Space">▶ Fire</button>
+        <button id="restart" title="Restart">⟲</button>
+        <button id="back" title="Step back (←)">⏮</button>
+        <button id="fwd" title="Step forward (→)">⏭</button>
+        <input type="range" id="scrub" min="0" max="1000" step="1" value="0">
+        <div class="clock"><b id="clock">0 µs</b><span id="slowmo"></span></div>
+        <label class="inline">Speed
+          <select id="rate">
+            <option value="auto" selected>Auto (≈10 s in the barrel)</option>
+            <option value="0.0008">1 ms → 0.8 s</option>
+            <option value="0.0002">1 ms → 5 s</option>
+            <option value="0.0001">1 ms → 10 s</option>
+            <option value="0.00004">1 ms → 25 s</option>
+            <option value="0.00001">1 ms → 100 s</option>
+          </select>
+        </label>
+        <label class="inline"><input type="checkbox" id="loop"> Loop</label>
+      </div>
+      <div class="heat-legend">
+        <span>Gas colour = pressure</span>
+        <div class="heat-bar" id="heatBar"><span class="map-mark" id="mapMark">MAP</span></div>
+        <span class="hint">Drag to pan, scroll to zoom. After the bullet leaves the muzzle the clock speeds up so you can watch it fly.</span>
+      </div>
+    </section>
+
+    <dialog id="calDialog">
+      <h3>Calibrate screen size</h3>
+      <p class="hint">Hold a bank card (85.6 × 54 mm) against the screen and drag the slider until the box matches it.</p>
+      <div class="cal-card" id="calCard"></div>
+      <input type="range" id="calSlider" min="2" max="8" step="0.01">
+      <div class="btn-row">
+        <span class="hint" id="calInfo"></span>
+        <button id="calReset" class="small">Reset</button>
+        <button id="calDone" class="primary">Done</button>
+      </div>
+    </dialog>
+
+    <section class="panel">
+      <h2>Numbers</h2>
+      <div class="table-wrap"><table class="stats" id="stats"></table></div>
+      <div id="statusBox" class="status-box"></div>
+    </section>
+
+    <section class="charts">
+      <div class="panel chart-card">
+        <h3>Chamber pressure vs time</h3>
+        <div class="chart" id="cPT"></div>
+      </div>
+      <div class="panel chart-card">
+        <h3>Bullet velocity vs time</h3>
+        <div class="chart" id="cVT"></div>
+      </div>
+      <div class="panel chart-card">
+        <h3>Pressure behind the bullet vs travel</h3>
+        <div class="chart" id="cPX"></div>
+      </div>
+      <div class="panel chart-card">
+        <h3>Powder burnt vs time</h3>
+        <div class="chart" id="cZT"></div>
+      </div>
+      <div class="panel chart-card">
+        <h3>Muzzle velocity vs barrel length <span class="sub">same load, every barrel length</span></h3>
+        <div class="chart" id="cVB"></div>
+      </div>
+      <div class="panel chart-card">
+        <h3>Where the powder's energy goes <span class="sub">at the moment the bullet exits</span></h3>
+        <div class="stack" id="cE"></div>
+      </div>
+    </section>
+
+    <section class="panel learn">
+      <h2>What you are looking at</h2>
+      <div class="learn-grid">
+        <article>
+          <h4>1 · Ignition</h4>
+          <p>The firing pin dents the primer cup and crushes a pinch of impact-sensitive compound. It flashes and shoots a jet of hot gas and burning particles through the flash hole into the powder. Smokeless powder doesn't explode — it <em>burns</em>, layer by layer from the surface of each grain inward.</p>
+        </article>
+        <article>
+          <h4>2 · Pressure builds, the case seals</h4>
+          <p>Gas fills the small case volume and pressure climbs fast. The brass swells against the chamber walls, sealing the gas in (obturation). The bullet stays put until the push on its base beats the grip of the case neck and the resistance of the rifling — <em>shot start</em>.</p>
+        </article>
+        <article>
+          <h4>3 · Burn rate feeds on pressure</h4>
+          <p>Powder burns faster when pressure is higher, and pressure rises when powder burns. That feedback is why a small change — a faster powder, a heavier bullet, a little more charge — can raise pressure far more than you'd guess. It is also why the pressure curve has a sharp peak.</p>
+        </article>
+        <article>
+          <h4>4 · Peak pressure</h4>
+          <p>Early on, gas is produced faster than the moving bullet makes room, so pressure climbs. Peak pressure happens when the bullet is only a short way down the bore. After the peak the growing volume wins; pressure falls but keeps pushing the whole way.</p>
+        </article>
+        <article>
+          <h4>5 · Fast vs slow powder</h4>
+          <p><b>Fast</b> powder dumps its energy early: a tall, narrow pressure spike, all burnt in a few inches — ideal for short barrels and light charges. <b>Slow</b> powder makes a lower, longer pressure push; it needs a big case and a long barrel to finish burning. In a short barrel much of it leaves unburnt as a fireball.</p>
+        </article>
+        <article>
+          <h4>6 · Barrel length</h4>
+          <p>Every extra inch adds a bit of push from gas that's still under pressure. Gains are big at first and then taper off. The pressure left at the muzzle is energy you didn't use — you hear it as blast and see it as flash.</p>
+        </article>
+        <article class="danger">
+          <h4>Squib</h4>
+          <p>Too little powder (or none — just the primer) can push the bullet into the barrel and leave it stuck there. It sounds like a weak "pop". The next shot fired behind a lodged bullet meets a solid plug: pressure skyrockets and the barrel can bulge or burst. Stop, unload, and check the bore.</p>
+        </article>
+        <article class="danger">
+          <h4>Overpressure</h4>
+          <p>Each cartridge has a maximum average pressure (MAP). Above it: flattened, cratered or pierced primers, sticky extraction, expanded case heads. Far above it the brass gives up and hot gas vents into the action — and beyond that, steel fails. Common causes: wrong (too fast) powder, double charge, too heavy a bullet, seating too deep.</p>
+        </article>
+      </div>
+    </section>
+    <footer>
+      <b>Educational simulation — not reloading data.</b> The powders are fictional points on a burn-rate spectrum, and the model is a
+      simplified "lumped-parameter" interior-ballistics model (Noble-Abel gas, pressure-dependent burn rate, Lagrange gradient,
+      heat loss, choked muzzle flow). Real pressures depend on many things it doesn't capture. Never use these numbers to load ammunition.
+    </footer>
+  </div>
+
+  <script src="js/units.js"></script>
+  <script src="js/data.js"></script>
+  <script src="js/physics.js"></script>
+  <script src="js/model.js"></script>
+  <script src="js/charts.js"></script>
+  <script src="js/render.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
