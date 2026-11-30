@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rugby Union — a 3D guide</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="stage">
+    <canvas id="scene" aria-label="3D rugby pitch"></canvas>
+
+    <header class="hud title">
+      <h1><span data-i18n="title"></span> <em data-i18n="subtitle"></em></h1>
+      <p data-i18n="hint"></p>
+    </header>
+
+    <div class="hud topright">
+      <div class="seg" id="lang" role="group" aria-label="Language">
+        <button data-lang="pl" lang="pl">PL</button>
+        <button data-lang="en" lang="en">EN</button>
+      </div>
+      <button id="panel-toggle" data-i18n-title="togglePanel">☰</button>
+    </div>
+
+    <div class="hud bottom">
+      <div class="row">
+        <div class="seg" id="formations" role="group" aria-label="Formation"></div>
+        <label class="check"><input type="checkbox" id="opp"> <span data-i18n="opposition"></span></label>
+      </div>
+      <p id="formation-text"></p>
+      <div class="row small">
+        <div class="seg" id="views" role="group" aria-label="Camera">
+          <button data-v="broadcast" data-i18n="views.broadcast"></button>
+          <button data-v="top" data-i18n="views.top"></button>
+          <button data-v="posts" data-i18n="views.posts"></button>
+          <button data-v="low" data-i18n="views.low"></button>
+        </div>
+        <label class="check"><span data-i18n="labels"></span>
+          <select id="labels">
+            <option value="numbers" data-i18n="numbers"></option>
+            <option value="names" data-i18n="names"></option>
+            <option value="none" data-i18n="none"></option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" id="linelabels" checked> <span data-i18n="lineNames"></span></label>
+      </div>
+    </div>
+
+    <div id="tooltip" hidden></div>
+  </main>
+
+  <aside id="panel">
+    <nav class="tabs">
+      <button data-tab="pitch" data-i18n="tabs.pitch"></button>
+      <button data-tab="players" data-i18n="tabs.players"></button>
+      <button disabled><span data-i18n="tabs.rules"></span> <small data-i18n="tabs.soon"></small></button>
+    </nav>
+
+    <section class="tab" id="tab-pitch">
+      <div class="list" id="zone-list"></div>
+      <article class="card" id="zone-card"></article>
+    </section>
+
+    <section class="tab" id="tab-players" hidden>
+      <div class="chips" id="groups"></div>
+      <article class="card" id="player-card"></article>
+      <div class="roster" id="roster"></div>
+    </section>
+  </aside>
+
+  <script src="js/engine.js"></script>
+  <script src="js/i18n.js"></script>
+  <script src="js/lang-pl.js"></script>
+  <script src="js/pitch.js"></script>
+  <script src="js/players.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
