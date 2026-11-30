@@ -18,6 +18,10 @@
       pickHint: 'Pick a position below or click a player on the pitch.',
       team: ['blue', 'red'],
       lines: { deadball: 'Dead-ball', tryline: 'Try line', halfway: 'Halfway' },
+      rules: {
+        ok: 'Legal', foul: 'Infringement', steps: 'Steps',
+        play: 'Play', pause: 'Pause', prev: 'Previous step', next: 'Next step', replay: 'Replay',
+      },
     },
     pl: {
       docTitle: 'Rugby Union — przewodnik 3D',
@@ -32,6 +36,10 @@
       pickHint: 'Wybierz pozycję poniżej lub kliknij zawodnika na boisku.',
       team: ['niebiescy', 'czerwoni'],
       lines: { deadball: 'Linia końcowa', tryline: 'Linia bramkowa', halfway: 'Środek' },
+      rules: {
+        ok: 'Zgodnie z przepisami', foul: 'Przewinienie', steps: 'Kroki',
+        play: 'Odtwórz', pause: 'Pauza', prev: 'Poprzedni krok', next: 'Następny krok', replay: 'Od początku',
+      },
     },
   };
 
@@ -77,5 +85,6 @@
     pos: (n) => overlay('positions', Players.POSITIONS[n - 1], n),
     group: (g) => overlay('groups', g, g.id),
     formation: (f) => overlay('formations', f, f.id),
+    rule: (r) => overlay('rules', r, r.id),
   };
 })();

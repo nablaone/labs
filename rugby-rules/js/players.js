@@ -153,6 +153,7 @@
 
   let formation = FORMATIONS[0];
   let showOpp = false;
+  let hidden = false;  // formation players fade out while the Rules tab plays scenes
 
   function targetsFor(f) {
     const out = {};
@@ -176,11 +177,12 @@
       const bound = formation.bound && formation.bound.includes(p.n);
       p.th = bound ? 1.15 : 1.85;
       p.tlean = bound ? 0.5 : 0;
-      p.talpha = p.team === 0 || showOpp ? 1 : 0;
+      p.talpha = hidden ? 0 : (p.team === 0 || showOpp ? 1 : 0);
     }
   }
 
   function setOpposition(on) { setFormation(formation.id, on); }
+  function setHidden(h) { hidden = h; setFormation(formation.id); }
 
   function update(dt) {
     const k = 1 - Math.exp(-dt * 3.5);
@@ -195,14 +197,15 @@
 
   // ---- rendering --------------------------------------------------------------
   // emphasis(p) -> { hi: bool, dim: bool }
-  function drawables(cam, emphasis, t, labelMode) {
+  function drawables(cam, emphasis, t, labelMode, list = players) {
     const out = [];
-    for (const p of players) {
+    for (const p of list) {
       if (p.alpha < 0.02) { p.badge = null; continue; }
       const c = cam.toCam([p.x, 0, p.z]);
       if (c[2] < cam.near) { p.badge = null; continue; }
       out.push({ depth: c[2], draw: (ctx) => drawPlayer(ctx, cam, p, emphasis(p), t, labelMode) });
     }
+    if (list !== players) return out;
     // ball
     const b = formation.ball;
     const carrier = players.find((p) => p.team === b.team && p.n === b.n);
@@ -215,10 +218,15 @@
     return out;
   }
 
+  function ballDrawable(cam, pos) {
+    const c = cam.toCam(pos);
+    return c[2] > cam.near ? { depth: c[2] - 0.4, draw: (ctx) => drawBall(ctx, cam, pos) } : null;
+  }
+
   // Ground decals (shadow, team ring, highlight) for all players are drawn in
   // one pass before any bodies, so rings never cover a neighbour's legs.
-  function drawGroundDecals(ctx, cam, emphasis, t) {
-    for (const p of players) {
+  function drawGroundDecals(ctx, cam, emphasis, t, list = players) {
+    for (const p of list) {
       if (p.alpha < 0.02) continue;
       const em = emphasis(p);
       ctx.globalAlpha = p.alpha * (em.dim ? 0.3 : 1);
@@ -321,7 +329,7 @@
 
   window.Players = {
     POSITIONS, GROUPS, FORMATIONS, JERSEY,
-    players, setFormation, setOpposition, update, drawables, drawGroundDecals, pick,
+    players, setFormation, setOpposition, setHidden, update, drawables, drawGroundDecals, ballDrawable, pick,
     get formation() { return formation; },
     get showOpp() { return showOpp; },
     find: (team, n) => players.find((p) => p.team === team && p.n === n),

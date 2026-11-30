@@ -22,13 +22,17 @@ python3 -m http.server 8000   # then http://localhost:8000
   highlight on the pitch.
 - **Formations**: positions overview, scrum, lineout, with an optional
   opposition side and animated transitions.
+- **Rules**: animated, step-by-step scenes: forward pass, knock-on, tackle,
+  ruck and offside, and try and conversion. Each step has a caption and a
+  legal/infringement verdict. Ground overlays show passer lines, offside lines
+  and the conversion line.
 
 Polish / English UI: the PL | EN switch sits top-right. The choice is saved in
 localStorage; the first visit follows the browser language. UI strings are in
 `js/i18n.js` and Polish content is in `js/lang-pl.js`, overlaid by id on the
 English data.
 
-Deep links: `#lang=pl`, `#zone=twentytwo`, `#f=scrum`, `#f=lineout&p=2`,
+Deep links: `#lang=pl`, `#rule=ruck&step=3`, `#zone=twentytwo`, `#f=scrum`, `#f=lineout&p=2`,
 `#f=overview&opp=1&g=backrow`, `#v=top`.
 
 ## Layout
@@ -38,9 +42,10 @@ Deep links: `#lang=pl`, `#zone=twentytwo`, `#f=scrum`, `#f=lineout&p=2`,
 | `js/engine.js` | camera, projection, clipping, pointer/touch controls |
 | `js/pitch.js` | pitch geometry, line markings, zone content |
 | `js/players.js` | positions, groups, formations, player rendering |
+| `js/rules.js` | rule scenes (actors, steps, ball, overlays) and playback |
 | `js/i18n.js` | UI strings, language switching |
-| `js/lang-pl.js` | Polish content (zones, positions, groups, formations) |
+| `js/lang-pl.js` | Polish content (zones, positions, groups, formations, rules) |
 | `js/main.js` | render loop and UI |
 
-Next: rules (tackle/ruck/maul, offside, knock-on and forward pass, scoring
-sequences).
+Next rules to add: maul, scrum and lineout laws, kick-off and restarts,
+penalties and advantage, offside in general play and from kicks.

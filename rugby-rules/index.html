@@ -24,11 +24,25 @@
     </div>
 
     <div class="hud bottom">
-      <div class="row">
+      <div id="rule-caption" hidden>
+        <div class="rc-top">
+          <span class="rc-step"></span>
+          <span class="verdict"></span>
+          <div class="rc-controls">
+            <button data-act="prev" data-i18n-title="rules.prev">⏮</button>
+            <button data-act="play" class="rc-play"></button>
+            <button data-act="next" data-i18n-title="rules.next">⏭</button>
+            <button data-act="replay" data-i18n-title="rules.replay">↻</button>
+          </div>
+        </div>
+        <p class="rc-text"></p>
+        <div class="rc-progress"><i></i></div>
+      </div>
+      <div class="row formation-row">
         <div class="seg" id="formations" role="group" aria-label="Formation"></div>
         <label class="check"><input type="checkbox" id="opp"> <span data-i18n="opposition"></span></label>
       </div>
-      <p id="formation-text"></p>
+      <p id="formation-text" class="formation-row"></p>
       <div class="row small">
         <div class="seg" id="views" role="group" aria-label="Camera">
           <button data-v="broadcast" data-i18n="views.broadcast"></button>
@@ -54,12 +68,17 @@
     <nav class="tabs">
       <button data-tab="pitch" data-i18n="tabs.pitch"></button>
       <button data-tab="players" data-i18n="tabs.players"></button>
-      <button disabled><span data-i18n="tabs.rules"></span> <small data-i18n="tabs.soon"></small></button>
+      <button data-tab="rules" data-i18n="tabs.rules"></button>
     </nav>
 
     <section class="tab" id="tab-pitch">
       <div class="list" id="zone-list"></div>
       <article class="card" id="zone-card"></article>
+    </section>
+
+    <section class="tab" id="tab-rules" hidden>
+      <div class="list" id="rule-list"></div>
+      <article class="card" id="rule-card"></article>
     </section>
 
     <section class="tab" id="tab-players" hidden>
@@ -74,6 +93,7 @@
   <script src="js/lang-pl.js"></script>
   <script src="js/pitch.js"></script>
   <script src="js/players.js"></script>
+  <script src="js/rules.js"></script>
   <script src="js/main.js"></script>
 </body>
 </html>

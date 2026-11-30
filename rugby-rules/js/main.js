@@ -11,6 +11,7 @@
   const state = {
     tab: 'pitch',
     zone: 'overview',
+    rule: 'forwardpass',
     player: null,   // selected position number (1–15)
     group: 'all',
     labels: 'numbers',
@@ -38,6 +39,8 @@
     cam.tick(dt);
     cam.update(W, H);
     Players.update(dt);
+    const rules = state.tab === 'rules';
+    if (rules) Rules.update(dt);
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const sky = ctx.createLinearGradient(0, 0, 0, H);
@@ -55,8 +58,13 @@
     Pitch.drawLines(ctx, cam);
     if (state.lineLabels) Pitch.drawLineLabels(ctx, cam);
     Players.drawGroundDecals(ctx, cam, emphasis, time);
+    if (rules) Rules.drawGround(ctx, cam, time);
 
-    const items = Pitch.postDrawables(cam).concat(Players.drawables(cam, emphasis, time, state.labels));
+    let items = Pitch.postDrawables(cam).concat(Players.drawables(cam, emphasis, time, state.labels));
+    if (rules) {
+      items = items.concat(Rules.drawables(cam, time, state.labels));
+      progressBar.style.width = (Rules.progress * 100).toFixed(1) + '%';
+    }
     items.sort((a, b) => b.depth - a.depth);
     for (const it of items) if (it.depth > cam.near) it.draw(ctx);
 
@@ -103,13 +111,91 @@
 
   // ---- tabs -----------------------------------------------------------------
   function setTab(tab) {
+    const was = state.tab;
     state.tab = tab;
+    document.body.classList.toggle('mode-rules', tab === 'rules');
+    $('#rule-caption').hidden = tab !== 'rules';
+    if ((was === 'rules') !== (tab === 'rules')) Players.setHidden(tab === 'rules');
     $$('.tabs button[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
     $$('.tab').forEach((s) => (s.hidden = s.id !== 'tab-' + tab));
   }
   $$('.tabs button[data-tab]').forEach((b) => b.addEventListener('click', () => {
     setTab(b.dataset.tab);
     if (b.dataset.tab === 'pitch') selectZone(state.zone);
+    if (b.dataset.tab === 'rules') selectRule(state.rule);
+  }));
+
+  // ---- rules tab --------------------------------------------------------------
+  const progressBar = $('#rule-caption .rc-progress i');
+
+  function buildRuleList() {
+    const list = $('#rule-list');
+    list.innerHTML = '';
+    Rules.RULES.forEach((r, i) => {
+      const tr = I18N.rule(r);
+      const b = document.createElement('button');
+      b.className = 'item';
+      b.dataset.rule = r.id;
+      b.innerHTML = `<i class="num">${i + 1}</i><span>${tr.title}</span><small>${I18N.lang === 'pl' ? r.title : r.pl}</small>`;
+      b.addEventListener('click', () => selectRule(r.id));
+      list.appendChild(b);
+    });
+  }
+
+  function selectRule(id) {
+    state.rule = id;
+    $$('#rule-list .item').forEach((b) => b.classList.toggle('active', b.dataset.rule === id));
+    Rules.start(id);
+    cam.flyTo(Rules.rule.view);
+    renderRuleCard();
+  }
+
+  function renderRuleCard() {
+    const r = Rules.rule;
+    if (!r) return;
+    const tr = I18N.rule(r);
+    $('#rule-card').innerHTML = `
+      <h2>${tr.title}</h2>
+      <p class="pl">${altName(r.title, r.pl)}</p>
+      ${tr.summary.map((p) => `<p>${p}</p>`).join('')}
+      <dl class="facts">${tr.facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
+      <h3 class="steps-h">${t('rules.steps')}</h3>
+      <ol class="steps">${tr.captions.map((c, i) => {
+        const v = r.steps[i].verdict;
+        return `<li data-i="${i}" class="${v || ''}">${c}</li>`;
+      }).join('')}</ol>`;
+    $$('#rule-card .steps li').forEach((li) => li.addEventListener('click', () => Rules.goto(+li.dataset.i)));
+    updateRuleStep();
+  }
+
+  function updateRuleStep() {
+    const r = Rules.rule;
+    if (!r) return;
+    const i = Rules.step;
+    const s = r.steps[i];
+    const cap = $('#rule-caption');
+    cap.querySelector('.rc-step').textContent = `${i + 1} / ${r.steps.length}`;
+    const v = cap.querySelector('.verdict');
+    v.className = 'verdict ' + (s.verdict || '');
+    v.textContent = s.verdict === 'ok' ? '✓ ' + t('rules.ok') : s.verdict === 'foul' ? '✗ ' + t('rules.foul') : '';
+    cap.querySelector('.rc-text').textContent = I18N.rule(r).captions[i];
+    const play = cap.querySelector('.rc-play');
+    play.textContent = Rules.playing ? '⏸' : '▶';
+    play.title = t(Rules.playing ? 'rules.pause' : 'rules.play');
+    $$('#rule-card .steps li').forEach((li) => {
+      const k = +li.dataset.i;
+      li.classList.toggle('current', k === i);
+      li.classList.toggle('done', k < i);
+    });
+  }
+  Rules.onStep(updateRuleStep);
+
+  $$('#rule-caption [data-act]').forEach((b) => b.addEventListener('click', () => {
+    const act = b.dataset.act;
+    if (act === 'play') Rules.togglePlay();
+    else if (act === 'prev') Rules.goto(Rules.step - 1);
+    else if (act === 'next') Rules.goto(Rules.step + 1);
+    else if (act === 'replay') { Rules.goto(0); cam.flyTo(Rules.rule.view); }
   }));
 
   // ---- pitch tab --------------------------------------------------------------
@@ -271,6 +357,9 @@
     buildGroups();
     buildRoster();
     buildFormations();
+    buildRuleList();
+    $$('#rule-list .item').forEach((b) => b.classList.toggle('active', b.dataset.rule === state.rule));
+    renderRuleCard();
     $('#formation-text').innerHTML = I18N.formation(Players.formation).text;
     selectZone(state.zone, false);
     if (state.player) renderPlayerCard(state.player);
@@ -285,11 +374,13 @@
   setFormation('overview', false);
   selectZone('overview');
 
-  // Deep links: #lang=pl | #zone=tryline | #f=scrum&opp=1&p=9 | #g=forwards | #v=top
+  // Deep links: #lang=pl | #rule=ruck&step=3 | #zone=tryline | #f=scrum&opp=1&p=9 | #g=forwards | #v=top
   function applyHash() {
     const h = new URLSearchParams(location.hash.slice(1));
     if (h.has('lang')) I18N.setLang(h.get('lang'));
     if (h.has('zone')) { setTab('pitch'); selectZone(h.get('zone')); }
+    if (h.has('rule')) { setTab('rules'); selectRule(h.get('rule')); }
+    if (h.has('step') && Rules.rule) Rules.goto(+h.get('step') - 1);
     if (h.has('f') || h.has('opp')) {
       setFormation(h.get('f') || Players.formation.id, true);
       if (h.has('opp')) { $('#opp').checked = h.get('opp') === '1'; Players.setOpposition($('#opp').checked); }

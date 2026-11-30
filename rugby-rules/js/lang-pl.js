@@ -223,4 +223,91 @@ window.CONTENT.pl = {
     scrum: { name: 'Młyn', text: 'Po ośmiu zawodników z każdej strony wiąże się w układzie 3–4–1 i pcha. Łącznik młyna wprowadza piłkę do tunelu, młynarz zagrywa ją do tyłu do wiązacza. Gracze ataku muszą stać 5 m za ostatnimi stopami.' },
     lineout: { name: 'Aut', text: 'Wznowienie po wyjściu piłki na aut. Zawodnicy młyna ustawiają się między liniami 5 m i 15 m, 1 m od rywali. Młynarz wrzuca prosto środkiem; skaczący są podnoszeni do piłki. Atak czeka 10 m z tyłu.' },
   },
+
+  rules: {
+    forwardpass: {
+      title: 'Podanie do przodu',
+      summary: [
+        'Z piłką wolno biec do przodu, ale każde <b>podanie musi iść w bok lub do tyłu</b> — nigdy w stronę linii końcowej przeciwnika.',
+        'Sędzia ocenia kierunek, w jakim piłka opuszcza <b>dłonie</b> podającego. Ponieważ wszyscy biegną, prawidłowe podanie do tyłu może względem murawy przesunąć się nieco do przodu.',
+      ],
+      facts: [['Kara', 'młyn, wprowadza przeciwnik'], ['Celowe', 'kopnięcie karne']],
+      labels: { passer: 'podający', scrum: 'Młyn – wprowadzają czerwoni' },
+      captions: [
+        'Niebieski 10 ma piłkę. Partnerzy stoją z tyłu i szeroko.',
+        'Atak biegnie na obronę.',
+        'Piłka opuszcza dłonie do tyłu → prawidłowo.',
+        'Niebieski 12 biegnie z piłką do przodu — bieg z piłką jest zawsze dozwolony.',
+        'Niebieski 12 podaje do 13, który jest przed podającym → podanie do przodu.',
+        'Gwizdek. Młyn dla czerwonych w miejscu podania.',
+      ],
+    },
+    knockon: {
+      title: 'Wybicie do przodu',
+      summary: [
+        '<b>Wybicie do przodu</b> (knock-on) to sytuacja, gdy zawodnik traci piłkę, a ta leci <b>do przodu</b> (w stronę linii końcowej rywala) od jego dłoni lub ręki i dotyka ziemi lub innego zawodnika.',
+        'Nie ma przewinienia, jeśli ten sam zawodnik złapie piłkę ponownie, zanim dotknie ona ziemi lub kogokolwiek innego. Zablokowanie kopnięcia rywala też nie jest wybiciem do przodu.',
+      ],
+      facts: [['Kara', 'młyn, wprowadza przeciwnik'], ['Celowe', 'kopnięcie karne, często żółta kartka'], ['Korzyść', 'sędzia może puścić grę, jeśli rywal na tym zyskuje']],
+      labels: { scrum: 'Młyn – wprowadzają czerwoni' },
+      captions: [
+        'Niebieski 12 ma piłkę blisko lewej linii autowej.',
+        'Niebieski atak w pełnym biegu.',
+        'Podanie do niebieskiego 11 — prawidłowe.',
+        'Piłka wypada z rąk: leci do przodu od dłoni i spada na ziemię → wybicie do przodu.',
+        'Jeśli czerwoni nie zyskują korzyści, sędzia przerywa grę: młyn, wprowadzają czerwoni.',
+      ],
+    },
+    tackle: {
+      title: 'Szarża',
+      summary: [
+        '<b>Szarża</b> (tackle) ma miejsce, gdy zawodnik z piłką zostaje przytrzymany przez jednego lub więcej rywali i sprowadzony do parteru.',
+        'Szarża musi być poniżej linii barków — kontakt z głową jest karany. Podnoszenie i przewracanie zawodnika to niebezpieczna gra.',
+        'Po upadku piłka ma być szybko dostępna: szarżowany puszcza lub odkłada piłkę, a szarżujący puszcza go i odturlowuje się.',
+      ],
+      facts: [['Szarżowany', 'od razu puszcza, odkłada lub podaje'], ['Szarżujący', 'puszcza i odturlowuje się'], ['Dobiegający', 'na nogach, przez „bramkę”'], ['Kara', 'kopnięcie karne']],
+      labels: {},
+      captions: [
+        'Niebieski 8 niesie piłkę; czerwony 7 szykuje szarżę.',
+        'Niebieski 8 biegnie na czerwonego 7.',
+        'Szarża poniżej barków — obaj zawodnicy lądują na ziemi.',
+        'Szarżowany odkłada piłkę do tyłu; szarżujący puszcza i odturlowuje się.',
+        'Dobiegający zostają na nogach i wchodzą od swojej strony, zza piłki („przez bramkę”). Wiążą się — powstaje ruck.',
+      ],
+    },
+    ruck: {
+      title: 'Ruck i spalony',
+      summary: [
+        '<b>Ruck</b> powstaje, gdy co najmniej po jednym zawodniku z każdej drużyny, stojąc na nogach, styka się nad piłką leżącą na ziemi. W rucku nie wolno używać rąk — piłkę zdobywa się nogami.',
+        'Każda drużyna ma swoją <b>linię spalonego</b> przez ostatnią stopę swojego ostatniego zawodnika w rucku, równolegle do linii bramkowej. Każdy spoza rucku musi być za swoją linią albo natychmiast się za nią wycofać.',
+        'Gdy piłka opuści ruck, ruck się kończy, a linie spalonego znikają.',
+      ],
+      facts: [['Ręce w rucku', 'kopnięcie karne'], ['Spalony', 'kopnięcie karne'], ['Łącznik młyna', 'może stać przy ostatniej stopie, by zagrać piłkę']],
+      labels: { blueLine: 'linia spalonego niebieskich', redLine: 'linia spalonego czerwonych', pen: 'Karny – niebiescy' },
+      captions: [
+        'Ruck: zawodnicy obu drużyn, na nogach, związani nad piłką leżącą na ziemi.',
+        'Linie spalonego: przez ostatnią stopę ostatniego zawodnika każdej drużyny w rucku.',
+        'Czerwony 12 wychodzi przed linię spalonego swojej drużyny, nie dołączając do rucku → spalony. Kopnięcie karne dla niebieskich.',
+        'Prawidłowo: czerwony 12 czeka za linią, aż ruck się skończy.',
+        'Niebieski 9 wyjmuje piłkę — ruck się kończy, linie znikają.',
+        'Teraz czerwona obrona może ruszyć do przodu.',
+      ],
+    },
+    try: {
+      title: 'Przyłożenie i podwyższenie',
+      summary: [
+        '<b>Przyłożenie</b> (5 punktów) zdobywa się, przyciskając piłkę do ziemi w polu punktowym rywala — liczy się też sama linia bramkowa.',
+        'Potem drużyna wykonuje <b>podwyższenie</b> (2 punkty): kopnięcie z postawionej piłki lub z odbicia z dowolnego punktu na linii przechodzącej przez miejsce przyłożenia, równoległej do linii autowej. Przyłożenie bliżej słupów ułatwia kopnięcie.',
+      ],
+      facts: [['Przyłożenie', '5 punktów'], ['Podwyższenie', '2 punkty'], ['Miejsce kopnięcia', 'linia przez punkt przyłożenia'], ['Czas na kopnięcie', '90 sekund']],
+      labels: { try: 'Przyłożenie +5', convLine: 'linia podwyższenia', goal: '+2' },
+      captions: [
+        'Niebieski 14 wychodzi na czystą pozycję na prawym skrzydle.',
+        'Wyścig do linii — czerwony 15 próbuje przeciąć drogę.',
+        'Niebieski 14 przykłada piłkę w polu punktowym → PRZYŁOŻENIE, 5 punktów.',
+        'Podwyższenie: kopie się z dowolnego miejsca na linii przez punkt przyłożenia, równoległej do autu.',
+        'Nad poprzeczką i między słupami → kolejne 2 punkty. Razem 7.',
+      ],
+    },
+  },
 };
