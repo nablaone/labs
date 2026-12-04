@@ -1,0 +1,9 @@
+.env
+tinytuya.json
+devices.json
+tuya-raw.json
+snapshot.json
+.venv/
+__pycache__/
+/thermo
+!go.mod
