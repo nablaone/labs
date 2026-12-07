@@ -40,6 +40,28 @@ void dcc_init(void);
  * would split the packets between them. */
 bool dcc_receive(dcc_packet_t *pkt, TickType_t timeout);
 
+/* Same packets, but only accessory ones (first byte 10xxxxxx), from a
+ * second queue the ISR fills alongside the main one. It's for the
+ * accessory layer (acc.c), its only reader, so it works whether or not
+ * "dcc sniff" or the BLE link are draining the main queue. */
+bool dcc_receive_accessory(dcc_packet_t *pkt, TickType_t timeout);
+
+/* A basic accessory packet (RCN-213 section 2.1, 10AAAAAA 1AAACAAR),
+ * the kind turnouts and 2-aspect signals get. */
+typedef struct {
+	uint16_t wire;  /* 11-bit output address as sent, 0-2047 */
+	bool r;         /* R: 1 = straight/green, 0 = diverging/red */
+	bool on;        /* C: 1 = activate, 0 = deactivate (coil off) */
+} dcc_acc_t;
+
+/* Fills `out` and returns true if `pkt` is a basic accessory packet. */
+bool dcc_parse_basic_accessory(const dcc_packet_t *pkt, dcc_acc_t *out);
+
+/* Address the user types on the controller <-> wire address, RCN-213
+ * numbering (user 1 = wire 4; 0 and 2048 are both wire 3). */
+unsigned dcc_acc_user_address(unsigned wire);
+unsigned dcc_acc_wire_address(unsigned user);
+
 /* Human-readable one-line description of a packet ("IDLE",
  * "LOCO 3 speed 12/28 fwd", "ACC 1 R=1 straight ON (wire 4)", ...). */
 void dcc_describe(const dcc_packet_t *pkt, char *buf, size_t size);

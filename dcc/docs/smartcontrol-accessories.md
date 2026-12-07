@@ -10,8 +10,11 @@ manuals (PDFs in `piko/`, URLs in [README.md](README.md)):
 - **PIKO SmartControl light**, manual 55016-90-7003 (2021). This is the
   keypad handset.
 
-Status: **this is a design, not implemented yet.** The address offset
-also still needs checking with the sniffer (see the end of this note).
+Status: **the 8-aspect design below isn't implemented yet.** What is
+built is the simplest case: one address, red → S1, green → S2 (see
+[semafor.md](semafor.md), "Controlling it over DCC"). The address offset
+was checked with the sniffer: RCN-213 numbering, no offset (see the
+end of this note).
 
 ## What the manuals say
 
@@ -119,3 +122,19 @@ SmartControl does:
 At the same time, note the R bit sent on each press, and (with the app)
 whether a multi-state article sends one packet or several per state
 change.
+
+### Result (2026-12-07, SmartControl app, 2-state signal at address 0)
+
+```
+749.805    80 FE 7E    ACC 2048 R=0 diverging / red ON
+751.285    80 FF 7F    ACC 2048 R=1 straight / green ON
+```
+
+- Address 0 on the controller went out as **wire 3**. That means
+  wire = address + 3, which is the **RCN-213 numbering, no offset**:
+  address 1 will be wire 4, as RCN-213 says. PIKO also allows address
+  0, which RCN-213 calls 2048 (that's why the sniffer prints 2048).
+- A 2-state article toggles R on every tap (red, then green), and only
+  ON packets showed up. Ignoring R and acting on ON packets only, as
+  planned above, fits what the station sends.
+- Still to check: how an 8-state article sends its states.

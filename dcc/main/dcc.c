@@ -40,6 +40,11 @@ static const char *TAG = "dcc";
  * "dcc stats" as queue_full -- expected while not sniffing). */
 #define DCC_RX_QUEUE_LEN 64
 
+/* Accessory packets get a second, private queue for the accessory layer
+ * (acc.c). It's short because a command station sends an accessory
+ * command only a few times, and acc_task drains it at once. */
+#define DCC_ACC_QUEUE_LEN 8
+
 #define DCC_SNIFF_DEFAULT_S 30
 #define DCC_TIMING_DEFAULT_MS 1000
 
@@ -48,6 +53,7 @@ static const char *TAG = "dcc";
 #define HIST_BUCKETS   21
 
 static QueueHandle_t dcc_rx_queue;
+static QueueHandle_t dcc_acc_queue;
 
 /* Written only by the ISR, read (and cleared) by CLI commands. Plain
  * 32-bit counters: single-word reads/writes are atomic on the C3, and an
@@ -126,6 +132,14 @@ static void IRAM_ATTR pkt_end(int64_t now, BaseType_t *woken)
 	pkt.time_us = now;
 	if (xQueueSendFromISR(dcc_rx_queue, &pkt, woken) != pdTRUE) {
 		stats.queue_full++;
+	}
+	/* Accessory packets (first byte 10xxxxxx) also go to the accessory
+	 * layer's own queue. The main queue has competing consumers ("dcc
+	 * sniff", the BLE link) and is left full when nobody reads it, so
+	 * the semafor can't rely on it. A copy here means it hears every
+	 * accessory command whatever else is going on. */
+	if ((pkt.data[0] & 0xC0) == 0x80) {
+		xQueueSendFromISR(dcc_acc_queue, &pkt, woken);
 	}
 }
 
@@ -308,6 +322,44 @@ static void describe_loco_instr(const uint8_t *p, int n, char *buf, size_t size)
 	}
 }
 
+/* The 11-bit output address carried by an accessory packet ("wire"
+ * address, RCN-213 / primer section 4): A10-A8 from byte 2 (sent
+ * inverted, one's complement), A7-A2 from byte 1, and the two port bits
+ * A1-A0 from byte 2. */
+static unsigned acc_wire(const uint8_t *d)
+{
+	return ((unsigned)((~d[1] >> 4) & 0x07) << 8) |
+	       ((unsigned)(d[0] & 0x3F) << 2) |
+	       ((d[1] >> 1) & 0x03);
+}
+
+/* RCN-213 linear numbering: wire 4 is shown as user address 1, wire 0-3
+ * wrap to the end of the range (2045-2048). The PIKO SmartControl
+ * numbers the same way but also allows address 0, which goes out as
+ * wire 3, i.e. RCN-213's 2048 (checked with the sniffer, see
+ * ../docs/smartcontrol-accessories.md). */
+unsigned dcc_acc_user_address(unsigned wire)
+{
+	return wire >= 4 ? wire - 3 : wire + 2045;
+}
+
+unsigned dcc_acc_wire_address(unsigned user)
+{
+	return (user + 3) % 2048;
+}
+
+bool dcc_parse_basic_accessory(const dcc_packet_t *p, dcc_acc_t *out)
+{
+	/* Basic accessory: exactly 2 bytes + checksum, 10AAAAAA 1AAACAAR. */
+	if (p->len != 3 || (p->data[0] & 0xC0) != 0x80 || !(p->data[1] & 0x80)) {
+		return false;
+	}
+	out->wire = acc_wire(p->data);
+	out->r = p->data[1] & 0x01;
+	out->on = p->data[1] & 0x08;
+	return true;
+}
+
 /* Accessory packets, RCN-213 / primer section 4-5. `d` excludes the
  * checksum. */
 static void describe_accessory(const uint8_t *d, int n, char *buf, size_t size)
@@ -317,15 +369,9 @@ static void describe_accessory(const uint8_t *d, int n, char *buf, size_t size)
 		return;
 	}
 
-	uint8_t b1 = d[0];
 	uint8_t b2 = d[1];
-	/* High address bits are sent inverted (one's complement). */
-	unsigned wire = ((unsigned)((~b2 >> 4) & 0x07) << 8) |
-			((unsigned)(b1 & 0x3F) << 2) |
-			((b2 >> 1) & 0x03);
-	/* RCN-213 linear numbering: wire 4 is shown as user address 1,
-	 * wire 0-3 wrap to the end of the range. */
-	unsigned user = wire >= 4 ? wire - 3 : wire + 2045;
+	unsigned wire = acc_wire(d);
+	unsigned user = dcc_acc_user_address(wire);
 
 	if (b2 & 0x80) {
 		if (n == 2) {
@@ -377,6 +423,11 @@ void dcc_describe(const dcc_packet_t *p, char *buf, size_t size)
 bool dcc_receive(dcc_packet_t *p, TickType_t timeout)
 {
 	return xQueueReceive(dcc_rx_queue, p, timeout) == pdTRUE;
+}
+
+bool dcc_receive_accessory(dcc_packet_t *p, TickType_t timeout)
+{
+	return xQueueReceive(dcc_acc_queue, p, timeout) == pdTRUE;
 }
 
 /* ---- CLI ---- */
@@ -567,6 +618,7 @@ void dcc_register_cli_commands(void)
 void dcc_init(void)
 {
 	dcc_rx_queue = xQueueCreate(DCC_RX_QUEUE_LEN, sizeof(dcc_packet_t));
+	dcc_acc_queue = xQueueCreate(DCC_ACC_QUEUE_LEN, sizeof(dcc_packet_t));
 
 	/* The internal pull-up (~45k) sits alongside the external 2.2k one;
 	 * it only matters with the opto unplugged, where it keeps the pin

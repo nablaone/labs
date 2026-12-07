@@ -98,10 +98,19 @@ Watch out for S4 and S5. The steady orange is the *stronger* warning
 
 ## Controlling it over DCC
 
-This part is planned, not built. The design is a "coarse" signal: 8 common
-aspects on 8 consecutive basic accessory addresses, one key group on the
-PIKO SmartControl light. The details, and the reasons behind them, are
-in [smartcontrol-accessories.md](smartcontrol-accessories.md).
+The semafor listens on one basic accessory address, `SEM_DCC_ADDRESS`
+in `main/node_config.h` (0, as set on the PIKO SmartControl), like a
+2-aspect signal:
+
+| Controller | Packet | Aspect |
+|---|---|---|
+| red | `ACC 0 R=0 ON` | **S1**, red: Stop |
+| green | `ACC 0 R=1 ON` | **S2**, green: line speed |
+
+`acc` on the CLI shows the address and packet counters, and `acc addr
+<n>` moves it to another address until the next reboot. The code is in
+`main/acc.c`. The idea for later, 8 aspects on 8 addresses, is in
+[smartcontrol-accessories.md](smartcontrol-accessories.md).
 
 ## Using it
 

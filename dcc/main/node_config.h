@@ -74,3 +74,12 @@
 #define SEM_LED_RED    1   /* red */
 #define SEM_LED_LOWER  2   /* lower orange */
 #define SEM_LED_BOTTOM 3   /* light strip (green/orange) or Sz white */
+
+/*
+ * DCC accessory address of the semafor (acc.c), as typed on the
+ * controller. Red on that address shows S1, green shows S2. The PIKO
+ * SmartControl numbers addresses like RCN-213 and also allows 0, which
+ * is where the test signal article sits. "acc addr <n>" changes it at
+ * runtime (not saved).
+ */
+#define SEM_DCC_ADDRESS 0

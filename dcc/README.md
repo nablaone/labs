@@ -73,6 +73,9 @@ commands: `help`, `version`, `exit`, plus:
 - `led sem [<aspect>|demo]`: the 4 LEDs as a PKP light signal, showing
   any of the aspects S1–S13a, Sz or dark. The aspect table is in
   [docs/semafor.md](docs/semafor.md).
+- `acc [addr <n>]`: the semafor on DCC. Red on accessory address
+  `SEM_DCC_ADDRESS` (0) shows S1, green shows S2. Prints the address and
+  packet counters; `addr` changes the address until reboot.
 - `dcc stats [clear]`: packet and error counters since boot.
 - `dcc timing [ms]`: histogram of edge-to-edge times on the DCC input.
   A working opto stage shows peaks at 50–60 µs and 90–120 µs. Use this
@@ -125,7 +128,8 @@ the same packets, so use one or the other.
   assembles packets and checks the XOR byte. Verified packets go into a
   queue read by `dcc_receive()`, same shape as canbus's `can.c`.
   `dcc_describe()` turns a packet into text, and the module also
-  provides the `dcc` CLI command.
+  provides the `dcc` CLI command. Accessory packets are also copied to
+  a second queue (`dcc_receive_accessory()`) that only `acc.c` reads.
 - `ble_link.c/.h`: NimBLE peripheral `DCC-Sniffer`. It streams every
   packet from `dcc_receive()` as batched notifications on one GATT
   characteristic (the record format is in `ble_link.h`), but only while a
@@ -138,6 +142,8 @@ the same packets, so use one or the other.
   `led` CLI command. `ble_link` exposes the same LED state as a
   read/write/notify characteristic for the web page.
 - `semafor.c/.h`: PKP light-signal aspects on the four LEDs (`led sem`).
+- `acc.c/.h`: accessory layer. Matches basic accessory packets against
+  the semafor's address and sets S1/S2 (`acc` CLI command).
   It's named *semafor*, the Polish word, so it doesn't clash with
   FreeRTOS semaphores.
 - `node_config.h`: pins (with Super Mini pin notes) and `FIRMWARE_VERSION`.
