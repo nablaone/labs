@@ -106,6 +106,12 @@ Conventions:
   (LLM_XOPS, golden gen/expect_x.h). A new opcode gets a C reference in a
   header first; the host build uses that reference, so host == target
   stays bit-exact.
+- int4 opcodes (exp 13+): dot4w4l/dot4w4h (int8 x int4) and dot8w4a4
+  (int4 x int4), C reference in `common/sw/rt/xops4.h`, test and kernel
+  benchmark in `common/sw/x4test`. `make llm-gen` also writes
+  `gen/model_w4.c` (int4 layer matrices). LLM builds `llm_w4` (LLM_W4)
+  and `llm_w4a4` (LLM_W4A4), goldens `gen/expect_w4.h` and
+  `gen/expect_w4a4.h`.
 - Accelerators (exp 12+): memory-mapped devices on the data bus, wired
   into the experiment's tb.v (address decode on the strobes, registered
   read mux), not into soc_h.v. The register map, driver and a C model of

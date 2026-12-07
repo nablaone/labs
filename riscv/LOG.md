@@ -736,3 +736,55 @@ Next: requantization (and int8 quantization) inside the lanes, so the
 CPU stops touching every output row; attention on the accelerator;
 overlap the independent q/k/v matmuls; synthesize accel.v for the
 ULX3S. 264 KB of banks fit its EBR, but not the Tang Nano 20K's.
+
+## 2026-12-03 — [13] int4 dot-product opcodes
+
+Goal: see what int4 needs from the ISA, not accuracy. Derived from exp 10
+(CPU only, no accelerator).
+
+Opcodes (custom-0, accumulate into rd; xops4.h has the C reference):
+dot4w4l / dot4w4h (funct3 010 / 011): int8 activations x int4 weights,
+using nibbles 0-3 / 4-7 of rs2.
+dot8w4a4 (funct3 100): int4 x int4, 8 MACs per instruction.
+
+Why W4A8 is a pair: one instruction would need 8 activation bytes (two
+registers), the weight word and the accumulator. That's 4 reads, and the
+register file has 3 ports. The pair costs no new arithmetic: the nibbles
+are sign-extended and muxed into dot4's four 8x8 multipliers. dot8w4a4
+adds eight 4x4 multipliers and an 11-bit adder tree. All are grouped as
+isDOTX in writesRd, readsRs2 and readsRd.
+
+Model: export.py writes gen/model_w4.c (wq..w3 as int4, per-row scale,
+rows padded to 8 elements). gen/model.c is byte-identical to before
+(sha checked). llm.c gained LLM_W4 and LLM_W4A4. The call sites now use
+a LAYER_MM macro that expands to exactly the old call for the other
+builds. Host accuracy against float: W4A8 88.5%, W4A4 62.5%
+teacher-forced top-1 (int8: 96.5%).
+
+Tests: x4test, 1450 checks (edges, random, hazards on every operand,
+chains) plus a kernel benchmark.
+Mutation check, all seven caught (failures out of 1450): dot4w4h
+using the low nibbles (397), nibble 3 zero-extended instead of
+sign-extended (389), dot8w4a4 lane 7 unsigned (296), dot8w4a4's result
+routed to dot4's (426), the new ops missing from writesRd (1194), from
+readsRd (2: only the two accumulator load-use checks see it) and from
+readsRs2 (65). The Icarus cross-check of x4test (6.9M cycles) didn't
+finish within 20 minutes, so Icarus vs Verilator agreement is not
+confirmed for exp 13.
+
+Kernel, 64 x 256 matvec, cycles per MAC: int8 dot4 2.03; int4 in plain
+C 8.03 (4x slower than int8!); dot4w4l/h 1.16; dot8w4a4 1.03.
+LLM, 32 positions, cycles/token: llm_x 912K, llm_w4 755K, llm_w4a4 721K.
+All hashes match.
+
+The LLM gains less than the kernel. The rows are 64 wide (8 weight
+words), so the per-row requantization and loop setup weigh heavily. The
+int4 inner loop also stalls once per word (lw -> dot4w4h). The int8
+classifier is 12.6% of the MACs but now about 20% of the matmul time.
+
+make compare: everything passes, and 01-12 are identical to before,
+cycle for cycle (the LAYER_MM macro expands to the old calls; gen/model.c
+is unchanged).
+
+Lesson: a narrow data type is only a win if the ISA can consume it.
+Without the opcodes, int4 halves the memory but costs 4x the time.

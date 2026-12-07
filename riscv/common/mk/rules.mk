@@ -189,6 +189,8 @@ llm-gen: models/stories260K.bin models/tok512.bin
 	gcc -O2 -Wall -DLLM_FAST_SHR -o $(LLM_B)/llm_host_sw $(LLM)/llm.c $(LLM)/model_data.c $(LLM)/host/host_main.c
 	gcc -O2 -Wall -DLLM_FAST_SHR -DLLM_XOPS -I$(RT) -o $(LLM_B)/llm_host_x $(LLM)/llm.c $(LLM)/model_data.c $(LLM)/host/host_main.c
 	gcc -O2 -Wall -DLLM_FAST_SHR -DLLM_XOPS -DLLM_ACCEL -I$(RT) -o $(LLM_B)/llm_host_a $(LLM)/llm.c $(LLM)/model_data.c $(LLM)/host/host_main.c
+	gcc -O2 -Wall -DLLM_FAST_SHR -DLLM_XOPS -DLLM_W4 -I$(RT) -o $(LLM_B)/llm_host_w4 $(LLM)/llm.c $(LLM)/model_data.c $(LLM_GEN)/model_w4.c $(LLM)/host/host_main.c
+	gcc -O2 -Wall -DLLM_FAST_SHR -DLLM_XOPS -DLLM_W4A4 -I$(RT) -o $(LLM_B)/llm_host_w4a4 $(LLM)/llm.c $(LLM)/model_data.c $(LLM_GEN)/model_w4.c $(LLM)/host/host_main.c
 	python3 -I $(LLM)/tools/export.py ref models/stories260K.bin models/tok512.bin 200 $(LLM_B)/ref.tokens > $(LLM_B)/ref.txt
 	$(LLM_B)/llm_host gen 200 $(LLM_B)/int.tokens > $(LLM_B)/int.txt
 	$(LLM_B)/llm_host forced $(LLM_B)/ref.tokens $(LLM_B)/forced.argmax
@@ -216,6 +218,20 @@ llm-gen: models/stories260K.bin models/tok512.bin
 	@echo "== variant LLM_ACCEL (matmuls on the accelerator's C model; must equal LLM_XOPS)"
 	$(LLM_B)/llm_host_a gen 200 $(LLM_B)/a.tokens > /dev/null
 	cmp $(LLM_B)/x.tokens $(LLM_B)/a.tokens && echo "llm_accel: identical tokens"
+	@echo "== variant LLM_W4 (int4 weights x int8 activations, dot4w4l/h)"
+	$(LLM_B)/llm_host_w4 gen 200 $(LLM_B)/w4.tokens > $(LLM_B)/w4.txt
+	$(LLM_B)/llm_host_w4 forced $(LLM_B)/ref.tokens $(LLM_B)/w4.forced
+	@cat $(LLM_B)/w4.txt
+	python3 -I $(LLM)/tools/export.py compare $(LLM_B)/ref.tokens $(LLM_B)/w4.tokens $(LLM_B)/w4.forced models/tok512.bin
+	$(LLM_B)/llm_host_w4 expect $(LLM_STEPS) $(LLM_GEN)/expect_w4.h
+	@cat $(LLM_GEN)/expect_w4.h
+	@echo "== variant LLM_W4A4 (int4 weights x int4 activations, dot8w4a4)"
+	$(LLM_B)/llm_host_w4a4 gen 200 $(LLM_B)/w4a4.tokens > $(LLM_B)/w4a4.txt
+	$(LLM_B)/llm_host_w4a4 forced $(LLM_B)/ref.tokens $(LLM_B)/w4a4.forced
+	@cat $(LLM_B)/w4a4.txt
+	python3 -I $(LLM)/tools/export.py compare $(LLM_B)/ref.tokens $(LLM_B)/w4a4.tokens $(LLM_B)/w4a4.forced models/tok512.bin
+	$(LLM_B)/llm_host_w4a4 expect $(LLM_STEPS) $(LLM_GEN)/expect_w4a4.h
+	@cat $(LLM_GEN)/expect_w4a4.h
 
 .PHONY: llm-gen
 

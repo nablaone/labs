@@ -23,6 +23,12 @@
 //                  memory-mapped accelerator (common/sw/rt/accel.h, exp 12;
 //                  its C model on the host). The accumulators are the same
 //                  as dot4's, so it shares LLM_XOPS's golden.
+//   LLM_W4         (needs LLM_XOPS) the layer matrices (wq..w3) are int4
+//                  (gen/model_w4.c), multiplied with int8 activations by
+//                  dot4w4l/dot4w4h (common/sw/rt/xops4.h, exp 13). The
+//                  embedding/classifier stay int8. Own golden.
+//   LLM_W4A4       (with LLM_W4) the activations going into those matmuls
+//                  are int4 too: dot8w4a4. Own golden.
 #include "llm.h"
 #ifdef LLM_XOPS
 #include "xops.h"
@@ -32,6 +38,16 @@
 #error LLM_ACCEL needs LLM_XOPS
 #endif
 #include "accel.h"
+#endif
+#ifdef LLM_W4A4
+#define LLM_W4
+#endif
+#ifdef LLM_W4
+#ifndef LLM_XOPS
+#error LLM_W4 needs LLM_XOPS
+#endif
+#include "xops4.h"
+#include "gen/model_w4.h"
 #endif
 
 uint32_t llm_prof[P_N];
@@ -93,10 +109,17 @@ static inline int bitlen(uint32_t m) { int b = 0; while (m) { b++; m >>= 1; } re
 
 static inline int8_t sat8(int64_t v) { return v > 127 ? 127 : v < -127 ? -127 : (int8_t)v; }
 
+#ifdef LLM_W4A4
+static uint32_t act_gen;            // bumped by quant(): act may have changed
+#endif
+
 // Q16 vector -> int8 with power-of-two scale. Returns s (real = a*2^s/2^16).
 static int quant(int8_t *a, const int32_t *v, int n)
 {
     PROF_BEGIN;
+#ifdef LLM_W4A4
+    act_gen++;
+#endif
     uint32_t m = 0;
     for (int i = 0; i < n; i++) { uint32_t x = v[i] < 0 ? -(uint32_t)v[i] : (uint32_t)v[i]; if (x > m) m = x; }
     int s = m ? bitlen(m) - 7 : 0;
@@ -196,6 +219,69 @@ static void matmul(int32_t *out, const int8_t *a, int s, const int8_t *W,
     PROF_END(P_MATMUL);
 }
 
+#ifdef LLM_W4
+// Bytes per row of an int4 matrix: rows are padded to whole words
+// (8 elements), so cols = 172 (w2) has 22 words = 88 bytes.
+#define W4_STRIDE(cols) (((cols) + 7) / 8 * 4)
+
+#ifdef LLM_W4A4
+// int4 copy of the activations: a8 (scale 2^s) -> round(a8 / 16), clamped
+// to -7..7 (scale 2^(s+4)), packed 8 per word. Rebuilt only when quant()
+// has run since the last time, so q/k/v (and w1/w3) share one copy.
+static uint32_t act4[(LLM_HIDDEN + 7) / 8];
+static uint32_t act4_gen = ~0u;
+static void pack_act4(const int8_t *a, int cols)
+{
+    for (int i = 0; i < (cols + 7) / 8; i++) {
+        uint32_t w = 0;
+        for (int k = 0; k < 8; k++) {
+            int v = (a[8 * i + k] + 8) >> 4;
+            if (v > 7) v = 7;
+            if (v < -7) v = -7;
+            w |= (uint32_t)(v & 0xf) << (4 * k);
+        }
+        act4[i] = w;
+    }
+}
+#endif
+
+// out[r] (Q16) = W4[r] . a: int4 weights, per-row scale M * 2^-E
+static void matmul4(int32_t *out, const int8_t *a, int s, const uint8_t *W,
+                    const int32_t *M, const int8_t *E, int rows, int cols)
+{
+    PROF_BEGIN;
+    int n = (cols + 7) / 8;                           // weight words per row
+#ifdef LLM_W4A4
+    if (act4_gen != act_gen) { pack_act4(a, cols); act4_gen = act_gen; }
+    s += 4;
+#endif
+    for (int r = 0; r < rows; r++) {
+        const uint32_t *w = (const uint32_t *)(W + r * W4_STRIDE(cols));
+        int32_t acc = 0;
+#ifdef LLM_W4A4
+        for (int i = 0; i < n; i++) acc = dot8w4a4(acc, act4[i], w[i]);
+#else
+        const uint32_t *a32 = (const uint32_t *)a;   // padded with zeros to 8n
+        for (int i = 0; i < n; i++) {
+            uint32_t wv = w[i];
+            acc = dot4w4l(acc, a32[2 * i], wv);
+            acc = dot4w4h(acc, a32[2 * i + 1], wv);
+        }
+#endif
+        out[r] = RQ(acc, M[r], E[r] - s);
+    }
+    PROF_END(P_MATMUL);
+}
+// a layer's matmul: int4 copy of matrix 'nm', layer l
+#define LAYER_MM(out, s, nm, l, rows, cols) \
+    matmul4(out, act, s, W4_##nm + (l) * (rows) * W4_STRIDE(cols), M4_##nm + (l) * (rows), \
+            E4_##nm + (l) * (rows), rows, cols)
+#else
+#define LAYER_MM(out, s, nm, l, rows, cols) \
+    matmul(out, act, s, W_##nm + (l) * (rows) * (cols), M_##nm + (l) * (rows), \
+           E_##nm + (l) * (rows), rows, cols)
+#endif
+
 // o = g * x / rms(x), all Q16
 static void rmsnorm(int32_t *o, const int32_t *x, const int32_t *g, int n)
 {
@@ -245,7 +331,12 @@ static int32_t sigmoid_q16(int32_t x)
 static int32_t x[DIM], xb[DIM], q[DIM], kq[KVD], vq[KVD], hb[HID], hb2[HID], logits[LLM_VOCAB];
 static int32_t att[LLM_CTX];
 // int8 buffers are word aligned so dot4 can load them 4 bytes at a time
-static int8_t act[HID] __attribute__((aligned(4)));
+#ifdef LLM_W4
+#define ACT_N ((HID + 7) / 8 * 8)   // int4 rows are padded to 8; the pad stays 0
+#else
+#define ACT_N HID
+#endif
+static int8_t act[ACT_N] __attribute__((aligned(4)));
 static int8_t kcache[LLM_N_LAYERS][LLM_CTX][KVD] __attribute__((aligned(4)));
 static int8_t vcache[LLM_N_LAYERS][LLM_CTX][KVD] __attribute__((aligned(4)));
 static int8_t kshift[LLM_N_LAYERS][LLM_CTX][NKV], vshift[LLM_N_LAYERS][LLM_CTX][NKV];
@@ -259,9 +350,9 @@ int llm_forward(int token, int pos)
     for (int l = 0; l < LLM_N_LAYERS; l++) {
         rmsnorm(xb, x, G_rms_att + l * DIM, DIM);
         int s = quant(act, xb, DIM);
-        matmul(q,  act, s, W_wq + l * DIM * DIM, M_wq + l * DIM, E_wq + l * DIM, DIM, DIM);
-        matmul(kq, act, s, W_wk + l * KVD * DIM, M_wk + l * KVD, E_wk + l * KVD, KVD, DIM);
-        matmul(vq, act, s, W_wv + l * KVD * DIM, M_wv + l * KVD, E_wv + l * KVD, KVD, DIM);
+        LAYER_MM(q,  s, wq, l, DIM, DIM);
+        LAYER_MM(kq, s, wk, l, KVD, DIM);
+        LAYER_MM(vq, s, wv, l, KVD, DIM);
 
         {   // RoPE on q (all heads) and k (kv heads): Q16 x Q30
             PROF_BEGIN;
@@ -336,13 +427,13 @@ int llm_forward(int token, int pos)
         }
 
         s = quant(act, xb, DIM);
-        matmul(xb, act, s, W_wo + l * DIM * DIM, M_wo + l * DIM, E_wo + l * DIM, DIM, DIM);
+        LAYER_MM(xb, s, wo, l, DIM, DIM);
         for (int i = 0; i < DIM; i++) x[i] += xb[i];
 
         rmsnorm(xb, x, G_rms_ffn + l * DIM, DIM);
         s = quant(act, xb, DIM);
-        matmul(hb,  act, s, W_w1 + l * HID * DIM, M_w1 + l * HID, E_w1 + l * HID, HID, DIM);
-        matmul(hb2, act, s, W_w3 + l * HID * DIM, M_w3 + l * HID, E_w3 + l * HID, HID, DIM);
+        LAYER_MM(hb,  s, w1, l, HID, DIM);
+        LAYER_MM(hb2, s, w3, l, HID, DIM);
         {   // SwiGLU: silu(h1) * h3
             PROF_BEGIN;
             for (int i = 0; i < HID; i++) {
@@ -357,7 +448,7 @@ int llm_forward(int token, int pos)
             PROF_END(P_FFN);
         }
         s = quant(act, hb, HID);
-        matmul(xb, act, s, W_w2 + l * DIM * HID, M_w2 + l * DIM, E_w2 + l * DIM, DIM, HID);
+        LAYER_MM(xb, s, w2, l, DIM, HID);
         for (int i = 0; i < DIM; i++) x[i] += xb[i];
     }
 
