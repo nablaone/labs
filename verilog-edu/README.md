@@ -20,11 +20,13 @@ brew install --cask gtkwave          # optional: make wave (or install Surfer)
 ```
 make                  # compile and simulate every example, print a summary
 make 03-dff           # just one example
+make lint             # Verilator lint of every design, ok/FAILED per example
 
 cd 05-shift-register
 make                  # compile + simulate, fails unless the testbench prints PASS
 make wave             # open the waveform in GTKWave / Surfer
 make lint             # Verilator lint of the design (not the testbench)
+make lint-wrong       # 05 only: Verilator catching the deliberate = bug
 make clean
 ```
 
@@ -39,7 +41,7 @@ Build output goes to `build/` in each example: `sim` (compiled simulation),
 | `02-alu` | `always @(*)` + `case`: combinational block; `default` avoids latches; random testing |
 | `03-dff` | `always @(posedge clk)`: D flip-flop with synchronous reset and enable |
 | `04-counter` | register + adder feedback (like RISC-V `mtime`) |
-| `05-shift-register` | **`<=` vs `=`**: why non-blocking assignment is required in clocked logic |
+| `05-shift-register` | **`<=` vs `=`**: why non-blocking assignment is required in clocked logic; `shift_bl.v` is wrong on purpose and `make lint-wrong` shows Verilator flagging it |
 | `06-fsm` | state machine: the shape of a multi-cycle CPU's control unit |
 | `07-ram` | block-RAM pattern, `$readmemh` initial contents (real RV32I instructions) |
 
@@ -51,6 +53,8 @@ Build output goes to `build/` in each example: `sim` (compiled simulation),
 - Testbenches change inputs on the **falling** clock edge and check results just
   after the **rising** edge, so they never race the flip-flops.
 - `$display`, `#delays`, `$finish` are simulation-only; they never appear in designs.
+- One module per file, named after the file; every design passes `verilator --lint-only -Wall`.
+- No comment starts with the word `verilator`: Verilator reads those as directives.
 
 ## Exercises
 

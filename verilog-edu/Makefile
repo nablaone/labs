@@ -10,7 +10,15 @@ all sim:
 	done; \
 	printf '\n%d passed, %d failed\n' $$pass $$fail; test $$fail -eq 0
 
-lint clean:
+lint:
+	@fail=0; \
+	for d in $(EXAMPLES); do \
+	  printf '=== %s: ' $$d; \
+	  if out=$$($(MAKE) --no-print-directory -C $$d lint 2>&1); then echo ok; else echo FAILED; echo "$$out"; fail=$$((fail+1)); fi; \
+	done; \
+	test $$fail -eq 0
+
+clean:
 	@for d in $(EXAMPLES); do $(MAKE) --no-print-directory -C $$d $@; done
 
 $(EXAMPLES):

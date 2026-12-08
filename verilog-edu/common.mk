@@ -1,6 +1,7 @@
 # Shared rules for every example. Each example's Makefile sets:
 #   DESIGN  - the synthesizable design files (hardware)
 #   TB      - the testbench file (simulation only)
+#   LINT_DESIGN - optional: files to lint, if not all of DESIGN
 # and then includes this file.
 
 IVERILOG ?= iverilog
@@ -8,6 +9,7 @@ VVP      ?= vvp
 VERILATOR ?= verilator
 IVFLAGS  ?= -g2012 -Wall
 TOP      ?= tb
+LINT_DESIGN ?= $(DESIGN)
 
 BUILD    := build
 SIM      := $(BUILD)/sim
@@ -42,7 +44,7 @@ wave: sim
 
 # Lint the design only (not the testbench) with Verilator, if installed.
 lint:
-	@if command -v $(VERILATOR) >/dev/null; then $(VERILATOR) --lint-only -Wall $(DESIGN); \
+	@if command -v $(VERILATOR) >/dev/null; then $(VERILATOR) --lint-only -Wall $(LINT_DESIGN); \
 	 else echo "verilator not installed: brew install verilator"; fi
 
 clean:
