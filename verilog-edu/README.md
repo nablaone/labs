@@ -12,7 +12,7 @@ building a RISC-V CPU. Each example is a separate directory with:
 ```
 brew install icarus-verilog          # required: iverilog + vvp
 brew install verilator               # optional: make lint
-brew install --cask gtkwave          # optional: make wave (or install Surfer)
+brew install surfer                  # optional: make wave (GTKWave also works, but is no longer in Homebrew)
 ```
 
 ## Usage
@@ -24,7 +24,7 @@ make lint             # Verilator lint of every design, ok/FAILED per example
 
 cd 05-shift-register
 make                  # compile + simulate, fails unless the testbench prints PASS
-make wave             # open the waveform in GTKWave / Surfer
+make wave             # open the waveform in Surfer (or GTKWave)
 make lint             # Verilator lint of the design (not the testbench)
 make lint-wrong       # 05 only: Verilator catching the deliberate = bug
 make clean

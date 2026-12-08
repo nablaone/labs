@@ -36,11 +36,11 @@ sim: $(SIM)
 	@$(VVP) -n $(SIM) | tee $(BUILD)/sim.log
 	@grep -q '^PASS' $(BUILD)/sim.log
 
-# Open the waveform (GTKWave or Surfer, whichever is installed).
+# Open the waveform (Surfer or GTKWave, whichever is installed).
 wave: sim
 	@if command -v surfer >/dev/null; then surfer $(WAVE); \
 	 elif command -v gtkwave >/dev/null; then gtkwave $(WAVE); \
-	 else echo "No waveform viewer: brew install --cask gtkwave  (or install Surfer)"; fi
+	 else echo "No waveform viewer: brew install surfer"; fi
 
 # Lint the design only (not the testbench) with Verilator, if installed.
 lint:
