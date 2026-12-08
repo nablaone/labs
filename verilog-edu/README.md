@@ -1,0 +1,62 @@
+# verilog-edu
+
+Small Verilog examples, from gates to block RAM, as a first step towards
+building a RISC-V CPU. Each example is a separate directory with:
+
+- the **design** (synthesizable hardware),
+- a self-checking **testbench** `tb.v` (simulation only) that prints `PASS` or `FAIL`,
+- a `Makefile` that includes the shared rules in `common.mk`.
+
+## Requirements
+
+```
+brew install icarus-verilog          # required: iverilog + vvp
+brew install verilator               # optional: make lint
+brew install --cask gtkwave          # optional: make wave (or install Surfer)
+```
+
+## Usage
+
+```
+make                  # compile and simulate every example, print a summary
+make 03-dff           # just one example
+
+cd 05-shift-register
+make                  # compile + simulate, fails unless the testbench prints PASS
+make wave             # open the waveform in GTKWave / Surfer
+make lint             # Verilator lint of the design (not the testbench)
+make clean
+```
+
+Build output goes to `build/` in each example: `sim` (compiled simulation),
+`sim.log`, and `wave.vcd` (waveforms).
+
+## Examples
+
+| Dir | Shows |
+|---|---|
+| `01-gates` | `assign`: combinational logic as permanent connections |
+| `02-alu` | `always @(*)` + `case`: combinational block; `default` avoids latches; random testing |
+| `03-dff` | `always @(posedge clk)`: D flip-flop with synchronous reset and enable |
+| `04-counter` | register + adder feedback (like RISC-V `mtime`) |
+| `05-shift-register` | **`<=` vs `=`**: why non-blocking assignment is required in clocked logic |
+| `06-fsm` | state machine: the shape of a multi-cycle CPU's control unit |
+| `07-ram` | block-RAM pattern, `$readmemh` initial contents (real RV32I instructions) |
+
+## Conventions used
+
+- `` `default_nettype none `` in every file: undeclared signals are errors, not silent new wires.
+- `<=` in clocked blocks, `=` in combinational blocks; never mixed in one block.
+- Every path assigns the output in combinational blocks (no unintended latches).
+- Testbenches change inputs on the **falling** clock edge and check results just
+  after the **rising** edge, so they never race the flip-flops.
+- `$display`, `#delays`, `$finish` are simulation-only; they never appear in designs.
+
+## Exercises
+
+1. `02-alu`: add `op` codes for shift left/right and set-less-than (RISC-V `sll`, `srl`, `slt`). Extend the testbench.
+2. `04-counter`: add a `cmp` input and an `irq` output that goes high when `count >= cmp` (RISC-V `mtimecmp`).
+3. `06-fsm`: add a `DECODE` state between `FETCH` and `EXEC`.
+4. `07-ram`: make it byte-writable with a 4-bit `wstrb` (needed for RISC-V `sb`/`sh`).
+5. New example: a UART transmitter (start bit, 8 data bits, stop bit) with a testbench that decodes the serial line.
+6. New example: a 32 x 32-bit register file with two read ports and one write port, `x0` hard-wired to zero.
