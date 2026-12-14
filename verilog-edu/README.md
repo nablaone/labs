@@ -48,6 +48,7 @@ Build output goes to `build/` in each example: `sim` (compiled simulation),
 | `08-regfile` | RISC-V register file: 32 x 32 bits, 2 combinational read ports, 1 clocked write port, `x0` = 0; old value before the write edge, new after |
 | `09-6502-alu` | 6502 ALU with N V Z C flags: one adder for ADC, SBC and CMP (`a - b = a + ~b + 1`), signed overflow, rotate through carry; tested exhaustively (1.3 M cases) |
 | `10-6502-regs` | 6502 registers A X Y SP P: load enables from one `din`, flags written through a mask (ADC: NVZC, INX: NZ only), stack at `$0100+SP`; the testbench plays the control unit and runs start-up code, ADC, CMP, PHA/PLA through the `09` ALU |
+| `11-6502-pc` | 16-bit program counter: step, jump (load), branch with a **sign-extended** 8-bit offset; reset vector at `$FFFC`; the testbench fetches real 6502 machine code from `program.hex` and runs a loop in the same 29 clocks as a real 6502 |
 
 ## Conventions used
 
@@ -71,3 +72,5 @@ Build output goes to `build/` in each example: `sim` (compiled simulation),
 7. `09-6502-alu`: add decimal mode (D flag): ADC and SBC on BCD digits, e.g. `0x19 + 0x28 = 0x47`.
 8. `09-6502-alu`: add `BIT` (Z from `a & b`; N and V copied from bits 7 and 6 of `b`).
 9. `10-6502-regs`: add `DEY`, `TSX` and `PHP`/`PLP` in the testbench (PHP pushes P with B=1; PLP ignores bits 5 and 4).
+10. `11-6502-pc`: add `BEQ` (`F0`) and `DEX` (`CA`) to the testbench, and write a loop in `program.hex` that counts down from 5.
+11. `11-6502-pc`: on a real 6502 a taken branch to another page (high byte of PC changes) takes 1 clock more. Count it.
