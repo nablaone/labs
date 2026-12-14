@@ -1,0 +1,74 @@
+// Demo program for the complete 6502 (tb.v). Shows what Dormann's test does not:
+// interrupts from a device, BRK vs IRQ, and the JMP ($xxFF) page-wrap quirk.
+
+@8000
+A2 FF       // 8000  LDX #$FF        set up the stack
+9A          // 8002  TXS
+58          // 8003  CLI             allow IRQs
+A2 00       // 8004  LDX #$00
+BD 00 90    // 8006  LDA $9000,X     loop: copy "HELLO" (0-terminated) ...
+F0 06       // 8009  BEQ $8011
+9D 00 02    // 800B  STA $0200,X     ... to $0200
+E8          // 800E  INX
+D0 F5       // 800F  BNE $8006
+20 00 88    // 8011  JSR $8800       clear counters, decimal mode, (zp),Y
+AD 11 02    // 8014  LDA $0211       wait until the IRQ handler has counted one IRQ
+F0 FB       // 8017  BEQ $8014
+00 EA       // 8019  BRK             software interrupt (2 bytes: the 2nd is skipped)
+AD 12 02    // 801B  LDA $0212       wait for the NMI
+F0 FB       // 801E  BEQ $801B
+A9 2E       // 8020  LDA #$2E        JMP ($03FF): the 6502 reads the low byte at $03FF ...
+8D FF 03    // 8022  STA $03FF
+A9 80       // 8025  LDA #$80        ... and the high byte at $0300, not $0400
+8D 00 03    // 8027  STA $0300
+6C FF 03    // 802A  JMP ($03FF)     -> $802E
+00          // 802D  (not reached)
+4C 2E 80    // 802E  JMP $802E       halt
+
+@8800
+A9 00       // 8800  LDA #$00        clear the interrupt counters: RAM starts with junk
+8D 11 02    // 8802  STA $0211
+8D 12 02    // 8805  STA $0212
+8D 13 02    // 8808  STA $0213
+F8          // 880B  SED             decimal mode
+18          // 880C  CLC
+A9 19       // 880D  LDA #$19
+69 28       // 880F  ADC #$28        19 + 28 = 47 in BCD
+D8          // 8811  CLD
+8D 10 02    // 8812  STA $0210
+A9 00       // 8815  LDA #$00        pointer at $10/$11 = $0200
+85 10       // 8817  STA $10
+A9 02       // 8819  LDA #$02
+85 11       // 881B  STA $11
+A0 04       // 881D  LDY #$04
+B1 10       // 881F  LDA ($10),Y     the byte at $0200 + 4: 'O'
+8D 14 02    // 8821  STA $0214
+60          // 8824  RTS
+
+@8900
+48          // 8900  PHA             IRQ and BRK handler: save A and X
+8A          // 8901  TXA
+48          // 8902  PHA
+BA          // 8903  TSX
+BD 03 01    // 8904  LDA $0103,X     the P that the interrupt pushed
+29 10       // 8907  AND #$10        B flag: 1 = BRK, 0 = IRQ
+D0 06       // 8909  BNE $8911
+EE 11 02    // 890B  INC $0211       count IRQs
+4C 14 89    // 890E  JMP $8914
+EE 13 02    // 8911  INC $0213       count BRKs
+68          // 8914  PLA             restore X and A
+AA          // 8915  TAX
+68          // 8916  PLA
+40          // 8917  RTI
+
+@8A00
+EE 12 02    // 8A00  INC $0212       NMI handler: count NMIs
+40          // 8A03  RTI
+
+@9000
+48 45 4C 4C 4F 00   // "HELLO", 0
+
+@FFFA
+00 8A       // NMI vector   -> $8A00
+00 80       // reset vector -> $8000
+00 89       // IRQ/BRK vector -> $8900

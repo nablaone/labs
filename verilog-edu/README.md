@@ -50,6 +50,7 @@ Build output goes to `build/` in each example: `sim` (compiled simulation),
 | `10-6502-regs` | 6502 registers A X Y SP P: load enables from one `din`, flags written through a mask (ADC: NVZC, INX: NZ only), stack at `$0100+SP`; the testbench plays the control unit and runs start-up code, ADC, CMP, PHA/PLA through the `09` ALU |
 | `11-6502-pc` | 16-bit program counter: step, jump (load), branch with a **sign-extended** 8-bit offset; reset vector at `$FFFC`; the testbench fetches real 6502 machine code from `program.hex` and runs a loop in the same 29 clocks as a real 6502 |
 | `12-6502-cpu` | **a tiny 6502**: the control unit as a state machine (FETCH, T1-T3) that decodes 22 opcodes and drives the 09-11 parts through select signals and muxes; the testbench is just memory and a clock, and the CPU runs `program.hex` in the same 86 clocks as a real 6502 |
+| `13-6502-full` | **a complete NMOS 6502**: all 151 documented opcodes and 13 addressing modes, decimal mode, IRQ/NMI/BRK, cycle-exact; decode table (opcode -> addressing mode + operation) and one clock sequence per addressing mode. `make` runs a traced demo (interrupts from a device, BRK vs IRQ, the `JMP ($xxFF)` bug); `make dormann` runs Klaus Dormann's functional test (30.6 M instructions, every clock count checked; needs Verilator and a download) |
 
 ## Conventions used
 
@@ -79,3 +80,5 @@ Build output goes to `build/` in each example: `sim` (compiled simulation),
 12. `12-6502-cpu`: add `STX`/`STY` absolute (`8E`, `8C`): only `data_out` needs a select.
 13. `12-6502-cpu`: add zero-page addressing (`LDA $nn` = `A5`, `STA $nn` = `85`, 3 clocks): the address is `{8'h00, adl}`.
 14. `12-6502-cpu`: add `JSR`/`RTS` (`20`, `60`): push the return address on the stack with `sp_dec`, pull it with `sp_inc`.
+15. `13-6502-full`: add the 65C02's `BRA`, `PHX`/`PLX`, `STZ` (new rows in the decode table; the sequencer already has the modes).
+16. `13-6502-full`: run Dormann's `6502_interrupt_test` (it needs a feedback register that drives IRQ and NMI).
