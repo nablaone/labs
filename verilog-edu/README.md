@@ -14,6 +14,7 @@ directory with:
 brew install icarus-verilog          # required: iverilog + vvp
 brew install verilator               # optional: make lint
 brew install surfer                  # optional: make wave (GTKWave also works, but is no longer in Homebrew)
+brew install cc65                    # optional: 14's firmware assembler (the built flash.hex is committed)
 ```
 
 ## Usage
@@ -51,6 +52,7 @@ Build output goes to `build/` in each example: `sim` (compiled simulation),
 | `11-6502-pc` | 16-bit program counter: step, jump (load), branch with a **sign-extended** 8-bit offset; reset vector at `$FFFC`; the testbench fetches real 6502 machine code from `program.hex` and runs a loop in the same 29 clocks as a real 6502 |
 | `12-6502-cpu` | **a tiny 6502**: the control unit as a state machine (FETCH, T1-T3) that decodes 22 opcodes and drives the 09-11 parts through select signals and muxes; the testbench is just memory and a clock, and the CPU runs `program.hex` in the same 86 clocks as a real 6502 |
 | `13-6502-full` | **a complete NMOS 6502**: all 151 documented opcodes and 13 addressing modes, decimal mode, IRQ/NMI/BRK, cycle-exact; decode table (opcode -> addressing mode + operation) and one clock sequence per addressing mode. `make` runs a traced demo (interrupts from a device, BRK vs IRQ, the `JMP ($xxFF)` bug); `make dormann` runs Klaus Dormann's functional test (30.6 M instructions, every clock count checked; needs Verilator and a download) |
+| `14-6502-soc` | **a 6502 system-on-chip on a Wishbone B4 bus**, one directory per part: `cpu/` (the 13 CPU plus a 6502-style RDY input and a Wishbone master), `bus/` (address decoder + data/ACK mux), `ram/`, `framebuffer/` (320x200x1, two ports), `flash/` (SPI flash controller: each byte is a 40-bit READ transaction), `uart/` (16550 registers). Atari 800XL memory map: RAM `$0000`, screen `$A000`, I/O `$D000` (UART at POKEY's `$D200`), flash in the OS ROM area with the vectors. `firmware/` is 6502 assembly (cc65): it boots from flash, copies itself to RAM, prints over the UART, draws on the screen and waits for a key by interrupt; the testbench is the board (flash chip, serial terminal) and saves the screen as `build/screen.pbm` |
 
 ## Conventions used
 
@@ -82,3 +84,7 @@ Build output goes to `build/` in each example: `sim` (compiled simulation),
 14. `12-6502-cpu`: add `JSR`/`RTS` (`20`, `60`): push the return address on the stack with `sp_dec`, pull it with `sp_inc`.
 15. `13-6502-full`: add the 65C02's `BRA`, `PHX`/`PLX`, `STZ` (new rows in the decode table; the sequencer already has the modes).
 16. `13-6502-full`: run Dormann's `6502_interrupt_test` (it needs a feedback register that drives IRQ and NMI).
+17. `14-6502-soc`: the firmware runs from RAM because each flash byte costs ~82 clocks. Run it straight from flash instead (link MAIN with `run = FL_E000`) and compare the clock counts; then add a one-line cache (the last 8 bytes read) to the flash controller.
+18. `14-6502-soc`: add a timer at `$D300` (where the Atari's PIA sits) that raises IRQ every N clocks, and make the firmware blink a pixel.
+19. `14-6502-soc`: the 6502 always uses the bus; most slaves answer in 1 clock, so every CPU cycle costs 2. Make the RAM answer in the same clock (combinational ACK, registered on the falling edge) and watch the wait percentage drop.
+20. `14-6502-soc`: add VGA scan-out: 640x480 timing (hsync, vsync), each framebuffer pixel doubled, read through the video port.
