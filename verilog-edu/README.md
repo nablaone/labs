@@ -1,6 +1,6 @@
 # verilog-edu
 
-Small Verilog examples, from gates to block RAM, as a first step towards
+Small Verilog examples, from gates to a RISC-V register file, as a first step towards
 building a RISC-V CPU. Each example is a separate directory with:
 
 - the **design** (synthesizable hardware),
@@ -44,6 +44,7 @@ Build output goes to `build/` in each example: `sim` (compiled simulation),
 | `05-shift-register` | **`<=` vs `=`**: why non-blocking assignment is required in clocked logic; `shift_bl.v` is wrong on purpose and `make lint-wrong` shows Verilator flagging it |
 | `06-fsm` | state machine: the shape of a multi-cycle CPU's control unit |
 | `07-ram` | block-RAM pattern, `$readmemh` initial contents (real RV32I instructions) |
+| `08-regfile` | RISC-V register file: 32 x 32 bits, 2 combinational read ports, 1 clocked write port, `x0` = 0; old value before the write edge, new after |
 
 ## Conventions used
 
@@ -63,4 +64,4 @@ Build output goes to `build/` in each example: `sim` (compiled simulation),
 3. `06-fsm`: add a `DECODE` state between `FETCH` and `EXEC`.
 4. `07-ram`: make it byte-writable with a 4-bit `wstrb` (needed for RISC-V `sb`/`sh`).
 5. New example: a UART transmitter (start bit, 8 data bits, stop bit) with a testbench that decodes the serial line.
-6. New example: a 32 x 32-bit register file with two read ports and one write port, `x0` hard-wired to zero.
+6. `08-regfile`: add a bypass, so a read of the register being written returns `wdata` in the same cycle (what a pipelined CPU needs).
