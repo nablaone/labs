@@ -1,0 +1,14 @@
+// 6502 machine code, loaded into the 64 KB memory with $readmemh.
+// @address sets where the following bytes go.
+
+@8000
+A2 FC       // 8000  LDX #$FC     X = $FC
+4C 08 80    // 8002  JMP $8008    address little-endian: low byte first
+EA EA EA    // 8005  NOP NOP NOP  skipped by the JMP
+E8          // 8008  INX          loop: X = X + 1
+D0 FD       // 8009  BNE $8008    $FD = -3: from $800B back to $8008, until X wraps to 0
+EA          // 800B  NOP
+4C 0C 80    // 800C  JMP $800C    jump to itself: the usual 6502 "halt"
+
+@FFFC
+00 80       // reset vector: the CPU starts at $8000

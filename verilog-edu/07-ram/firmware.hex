@@ -1,0 +1,19 @@
+// 16 x 32-bit words, one per line (format read by $readmemh).
+// The first words are real RV32I instructions - this is how a CPU's boot
+// program gets into block RAM.
+00500093  // addi x1, x0, 5
+00300113  // addi x2, x0, 3
+002081b3  // add  x3, x1, x2
+0000006f  // jal  x0, 0      (loop forever)
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+deadbeef  // last word: easy to spot

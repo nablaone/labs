@@ -1,0 +1,34 @@
+// 6502 machine code for cpu6502. Part 1: 5 x 3 by repeated addition, stored
+// to memory and read back. Part 2: every other instruction the CPU knows, once.
+
+@8000
+A9 00       // 8000  LDA #$00     A = 0
+A2 05       // 8002  LDX #$05     X = 5: loop counter
+18          // 8004  CLC          no carry into the first ADC
+69 03       // 8005  ADC #$03     loop: A = A + 3
+CA          // 8007  DEX          X = X - 1, Z=1 when it reaches 0
+D0 FB       // 8008  BNE $8005    $FB = -5: from $800A back to $8005
+8D 00 02    // 800A  STA $0200    store the result: 15 = $0F
+A9 FF       // 800D  LDA #$FF     overwrite A
+AD 00 02    // 800F  LDA $0200    and read the result back from memory
+
+A0 03       // 8012  LDY #$03     Y = 3
+88          // 8014  DEY          Y = 2
+C8          // 8015  INY          Y = 3
+C8          // 8016  INY          Y = 4
+98          // 8017  TYA          A = 4
+AA          // 8018  TAX          X = 4
+E8          // 8019  INX          X = 5
+8A          // 801A  TXA          A = 5
+A8          // 801B  TAY          Y = 5
+38          // 801C  SEC          no borrow into SBC
+E9 02       // 801D  SBC #$02     A = 3
+C9 03       // 801F  CMP #$03     equal: Z = 1
+F0 01       // 8021  BEQ $8024    taken: skip the next byte
+00          // 8023  (BRK, unknown to cpu6502: the CPU would jam here)
+EA          // 8024  NOP
+8D 01 02    // 8025  STA $0201    store 3
+4C 28 80    // 8028  JMP $8028    halt
+
+@FFFC
+00 80       // reset vector: start at $8000

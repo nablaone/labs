@@ -1,3 +1,6 @@
 build/
 *.vcd
 docs/*.pdf
+# Hex files here are hand-written source (machine code for $readmemh), not
+# build output: re-include them despite the repo-wide *.hex rule.
+!*.hex
