@@ -49,6 +49,7 @@ Build output goes to `build/` in each example: `sim` (compiled simulation),
 | `09-6502-alu` | 6502 ALU with N V Z C flags: one adder for ADC, SBC and CMP (`a - b = a + ~b + 1`), signed overflow, rotate through carry; tested exhaustively (1.3 M cases) |
 | `10-6502-regs` | 6502 registers A X Y SP P: load enables from one `din`, flags written through a mask (ADC: NVZC, INX: NZ only), stack at `$0100+SP`; the testbench plays the control unit and runs start-up code, ADC, CMP, PHA/PLA through the `09` ALU |
 | `11-6502-pc` | 16-bit program counter: step, jump (load), branch with a **sign-extended** 8-bit offset; reset vector at `$FFFC`; the testbench fetches real 6502 machine code from `program.hex` and runs a loop in the same 29 clocks as a real 6502 |
+| `12-6502-cpu` | **a tiny 6502**: the control unit as a state machine (FETCH, T1-T3) that decodes 22 opcodes and drives the 09-11 parts through select signals and muxes; the testbench is just memory and a clock, and the CPU runs `program.hex` in the same 86 clocks as a real 6502 |
 
 ## Conventions used
 
@@ -58,6 +59,7 @@ Build output goes to `build/` in each example: `sim` (compiled simulation),
 - Testbenches change inputs on the **falling** clock edge and check results just
   after the **rising** edge, so they never race the flip-flops.
 - `$display`, `#delays`, `$finish` are simulation-only; they never appear in designs.
+- Each example stands alone: parts from earlier lessons (the 6502 ALU, registers, PC) are copied in, not referenced with `../`. Change the original and the copies separately.
 - One module per file, named after the file; every design passes `verilator --lint-only -Wall`.
 - No comment starts with the word `verilator`: Verilator reads those as directives.
 
@@ -74,3 +76,6 @@ Build output goes to `build/` in each example: `sim` (compiled simulation),
 9. `10-6502-regs`: add `DEY`, `TSX` and `PHP`/`PLP` in the testbench (PHP pushes P with B=1; PLP ignores bits 5 and 4).
 10. `11-6502-pc`: add `BEQ` (`F0`) and `DEX` (`CA`) to the testbench, and write a loop in `program.hex` that counts down from 5.
 11. `11-6502-pc`: on a real 6502 a taken branch to another page (high byte of PC changes) takes 1 clock more. Count it.
+12. `12-6502-cpu`: add `STX`/`STY` absolute (`8E`, `8C`): only `data_out` needs a select.
+13. `12-6502-cpu`: add zero-page addressing (`LDA $nn` = `A5`, `STA $nn` = `85`, 3 clocks): the address is `{8'h00, adl}`.
+14. `12-6502-cpu`: add `JSR`/`RTS` (`20`, `60`): push the return address on the stack with `sp_dec`, pull it with `sp_inc`.
