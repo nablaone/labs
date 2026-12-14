@@ -1,7 +1,8 @@
 # verilog-edu
 
-Small Verilog examples, from gates to a RISC-V register file, as a first step towards
-building a RISC-V CPU. Each example is a separate directory with:
+Small Verilog examples, from gates to CPU parts, as a first step towards building
+a CPU: first the 6502 (8-bit, simpler), then RISC-V. Each example is a separate
+directory with:
 
 - the **design** (synthesizable hardware),
 - a self-checking **testbench** `tb.v` (simulation only) that prints `PASS` or `FAIL`,
@@ -45,6 +46,7 @@ Build output goes to `build/` in each example: `sim` (compiled simulation),
 | `06-fsm` | state machine: the shape of a multi-cycle CPU's control unit |
 | `07-ram` | block-RAM pattern, `$readmemh` initial contents (real RV32I instructions) |
 | `08-regfile` | RISC-V register file: 32 x 32 bits, 2 combinational read ports, 1 clocked write port, `x0` = 0; old value before the write edge, new after |
+| `09-6502-alu` | 6502 ALU with N V Z C flags: one adder for ADC, SBC and CMP (`a - b = a + ~b + 1`), signed overflow, rotate through carry; tested exhaustively (1.3 M cases) |
 
 ## Conventions used
 
@@ -65,3 +67,5 @@ Build output goes to `build/` in each example: `sim` (compiled simulation),
 4. `07-ram`: make it byte-writable with a 4-bit `wstrb` (needed for RISC-V `sb`/`sh`).
 5. New example: a UART transmitter (start bit, 8 data bits, stop bit) with a testbench that decodes the serial line.
 6. `08-regfile`: add a bypass, so a read of the register being written returns `wdata` in the same cycle (what a pipelined CPU needs).
+7. `09-6502-alu`: add decimal mode (D flag): ADC and SBC on BCD digits, e.g. `0x19 + 0x28 = 0x47`.
+8. `09-6502-alu`: add `BIT` (Z from `a & b`; N and V copied from bits 7 and 6 of `b`).
