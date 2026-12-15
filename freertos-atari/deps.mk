@@ -57,3 +57,11 @@ endif
 # keeps ~/.atari800.cfg untouched.
 A8FLAGS   = -config $(BUILD)/atari800-$(OS).cfg -no-autosave-config \
             $(A8_OS_$(OS)) -pal -nobasic -H1 $(HDIR) -hreadwrite
+
+# Only for `make run` (a window):
+#   - no keyboard joysticks: atari800 otherwise takes W A S D + left Ctrl
+#     (joystick 1) and the numeric keypad (joystick 0) away from the Atari keyboard;
+#   - a window SCALE times the Atari's 336x240 picture: make 04-shell SCALE=4
+SCALE        ?= 3
+A8_RUNFLAGS   = -no-kbdjoy0 -no-kbdjoy1 \
+                -win-width $(shell echo $$((336 * $(SCALE)))) -win-height $(shell echo $$((240 * $(SCALE))))

@@ -79,7 +79,7 @@ $(XEX): $(OBJS) $(KERNEL_LIB)
 
 run: all
 	@mkdir -p $(HDIR); rm -f $(HDIR)/INPUT.TXT
-	$(ATARI800) $(A8FLAGS) -run $(XEX)
+	$(ATARI800) $(A8FLAGS) $(A8_RUNFLAGS) -run $(XEX)
 
 # Headless (SDL dummy drivers) and as fast as the host allows (-turbo): the
 # 10 Hz tick is counted in emulated time, so a 3 s lesson takes well under 1 s.
