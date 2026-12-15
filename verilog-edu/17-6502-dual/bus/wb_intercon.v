@@ -14,7 +14,6 @@
 //                               register points (the firmware uses $A000)
 //   $C000-$CFFF  FLASH          (through the cache)
 //   $D000-$D7FF  I/O            $D200 UART, $D400 video, $D500 cache, $D600 system
-//                               ($D700, the core ID, is inside each core: never here)
 //   $D800-$FFFF  FLASH          vectors at $FFFA-$FFFF
 //   anything else in I/O: the default slave answers ACK with $FF.
 module wb_intercon (

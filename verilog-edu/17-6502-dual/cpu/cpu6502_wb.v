@@ -6,7 +6,6 @@
 //            +------------------------------ core ------------------+
 //            |                                                       |
 //            |  6502 --addr--+--> private: $0000-$01FF  local RAM   |
-//            |               |             $D700        core ID     |
 //            |               +--> everything else --> Wishbone ------+--> shared bus
 //            +-------------------------------------------------------+
 //
@@ -16,12 +15,9 @@
 // bytes, answered inside the core: the bus never sees these accesses. They are
 // also the most frequent ones, so the shared bus gets much less traffic.
 //
-// Who am I: both cores run the same code from the same reset vector. Two ways
-// to ask, both answered inside the core:
-//   CID   (opcode $02, new)  A = CORE_ID      - an instruction, like RISC-V's
-//                                               csrr a0, mhartid
-//   LDA $D700                A = CORE_ID      - a register, like the RP2040's
-//                                               SIO_CPUID
+// Who am I: both cores run the same code from the same reset vector. The CPU
+// gets CORE_ID on its core_id input, and the CID instruction (opcode $02, new)
+// loads it into A - like RISC-V's csrr a0, mhartid.
 //
 // The bus side is as in lesson 15: CYC per access, dropped for one clock after
 // each ACK so the arbiter can switch; held through read-modify-write (lock).
@@ -54,7 +50,7 @@ module cpu6502_wb #(
                    .we(we), .sync(sync), .lock(lock));
 
     // ---- which side: private or shared ----
-    wire is_local = (addr < 16'h0200) || (addr[15:8] == 8'hD7);
+    wire is_local = (addr < 16'h0200);
 
     // ---- private side: same timing as a bus slave (answer one clock later) ----
     reg [7:0] ram [0:511];
@@ -63,11 +59,8 @@ module cpu6502_wb #(
     always @(posedge clk) begin
         lack <= !rst && is_local && !lack;
         if (!rst && is_local && !lack) begin
-            if (addr[15:8] == 8'hD7) local_dat <= CORE_ID;
-            else begin
-                if (we) ram[addr[8:0]] <= data_out;
-                local_dat <= ram[addr[8:0]];
-            end
+            if (we) ram[addr[8:0]] <= data_out;
+            local_dat <= ram[addr[8:0]];
         end
     end
     assign local_ack = lack;

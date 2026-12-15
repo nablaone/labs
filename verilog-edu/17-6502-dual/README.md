@@ -30,10 +30,10 @@ PRESS A KEY:
 GOT A
 BYE
 
-1805638 clocks; core 0: 110803 instructions, core 1: 78626
-bus: core 0 62%, core 1 26%, video 2%, idle 8%; waiting for the bus: core 0 265682, core 1 726954 clocks
-private memory (zero page, stack): core 0 56166, core 1 36221 accesses - none of them on the bus
-locked read-modify-writes: 4338; another master had to wait 15727 clocks
+1805873 clocks; core 0: 110738 instructions, core 1: 78556
+bus: core 0 62%, core 1 26%, video 2%, idle 8%; waiting for the bus: core 0 265857, core 1 727852 clocks
+private memory (zero page, stack): core 0 56184, core 1 36196 accesses - none of them on the bus
+locked read-modify-writes: 4339; another master had to wait 15749 clocks
 counters: no lock 211 (lost 189 of 400), INC 200 of 200, spinlock 400 of 400
 ...
 PASS
@@ -62,9 +62,9 @@ PASS
 
 Both cores are the same circuit running the same program from flash. Each
 core is built with its own number (the `CORE_ID` parameter of `cpu6502_wb`),
-and there are two ways to read it. Neither one ever reaches the bus.
+and one instruction reads it.
 
-**An instruction: `CID`** (opcode `$02`): A = core ID, setting N and Z, in 2
+**`CID`** (opcode `$02`): A = core ID, setting N and Z, in 2
 cycles, exactly like `TXA`. The 6502 has no such instruction, so this SoC's
 6502 gets a new one. `$02` is undocumented on the NMOS 6502 (it jams the chip),
 so no existing program uses it. Inside the CPU it is three small additions:
@@ -91,15 +91,15 @@ reset:  ...
         jmp core1
 ```
 
-**A register: `LDA $D700`**. It reads the same number, answered inside the
-core. Phase 4 uses it, for comparison.
+The other common way is a **memory-mapped register**: the RP2040 has no such
+instruction, and its cores read their number from `SIO_CPUID`, an address in
+each core's private I/O. That needs no CPU change, only an address decoder,
+but costs a load (3 bytes, 4 cycles here instead of 1 byte, 2 cycles).
 
 | | Instruction | Memory-mapped register |
 |---|---|---|
-| Here | `CID` | `LDA $D700` |
 | Real CPUs | RISC-V `csrr a0, mhartid`; ARM `MRC` (MPIDR); x86 `CPUID` | RP2040 `SIO_CPUID` |
 | Needs | a CPU change (decode, a mux input) | an address decoder outside the CPU |
-| Cost | 1 byte, 2 cycles | 3 bytes, 4 cycles |
 
 Core 1 is held in reset (`rst || !core1_run`) until core 0 has set up
 everything the two will share: the UART, the screen, the shared variables.
@@ -118,7 +118,7 @@ those accesses itself, with the same timing as a bus slave, and never raises
 CYC:
 
 ```verilog
-wire is_local = (addr < 16'h0200) || (addr[15:8] == 8'hD7);
+wire is_local = (addr < 16'h0200);
 assign wb_cyc_o = !rst && !gap && !is_local;
 assign rdy      = is_local ? lack : wb_ack_i;
 ```

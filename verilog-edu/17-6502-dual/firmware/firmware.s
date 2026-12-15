@@ -1,9 +1,8 @@
 ; Firmware for the dual-core 6502 SoC (ca65 assembler, cc65 toolchain).
 ;
 ; One program for both cores. Both start at the reset vector; the CID
-; instruction (A = core ID, new in this SoC's 6502) tells them apart.
-; CORE_ID ($D700) gives the same number as a register. Core 1 is held in reset until core 0 has
-; set up everything shared, then:
+; instruction (A = core ID, new in this SoC's 6502) tells them apart. Core 1
+; is held in reset until core 0 has set up everything shared, then:
 ;
 ;   phase 1  both cores add 1 to a shared 16-bit counter, 200 times each, with
 ;            LDA/ADC/STA - not atomic: updates get lost
@@ -34,7 +33,6 @@ VID_FRAME = VIDEO+4        ;   frame counter
 
 CACHE_CTRL = $D500         ; flash cache: bit 0 enable
 SYS_CORES = $D600          ; bit 1: core 1 runs
-CORE_ID   = $D700          ; 0 or 1 - private to each core (CID gives the same)
 
 ; CID: A = core ID, sets N and Z. Opcode $02 - undocumented on the NMOS 6502,
 ; so ca65 has no name for it: a macro emits the byte.
@@ -196,7 +194,7 @@ dispatch:
         beq atomic
         cmp #3
         beq locked
-        lda CORE_ID             ; 4: draw (the register way, for comparison)
+        cid                     ; 4: draw - core 0 the border, core 1 the X
         bne @x
         jmp draw_border
 @x:     jmp draw_x
