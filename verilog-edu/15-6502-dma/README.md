@@ -67,7 +67,7 @@ Video registers:
 
 | Offset | Name | |
 |---|---|---|
-| 0 | `CTRL` | bit 0: enable |
+| 0 | `CTRL` | bit 0: enable (takes effect at the top of the next frame, so the DMA always starts with row 0) |
 | 1, 2 | `BASE` | address of the picture in RAM (low, high) |
 | 3 | `STATUS` | bit 7: in vertical blank; bit 0: underrun (sticky, write 1 to clear) |
 | 4 | `FRAME` | counts frames; the firmware waits for it to change |

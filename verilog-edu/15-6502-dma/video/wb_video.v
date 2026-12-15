@@ -76,9 +76,19 @@ module wb_video (
     wire vblank = (v >= 10'd480);
 
     // ---- DMA: fetch picture row r on screen line 38 + 2r ------------------------
+    // `running` follows `enable`, but only changes at the top of the picture
+    // (line 38, where row 0 is fetched): switched on in the middle of a frame,
+    // the DMA would start without an address, and the screen would show half
+    // a picture. So the picture starts with the next whole frame.
+    reg        running;
+    always @(posedge clk)
+        if (rst)                         running <= 1'b0;
+        else if (h == 10'd0 && v == 10'd38) running <= enable;
+
     wire [9:0] fv        = v - 10'd38;                // fetch line, counted from 38
-    wire       fetch_now = enable && h == 10'd0 && v >= 10'd38 && v <= 10'd436 && !fv[0];
     wire       first_row = (v == 10'd38);
+    wire       on        = first_row ? enable : running;   // at line 38 `running` is only being set
+    wire       fetch_now = on && h == 10'd0 && v >= 10'd38 && v <= 10'd436 && !fv[0];
     wire       fetch_buf = fv[1];                    // row r = fv/2; its half = r & 1
 
     reg [7:0] linebuf [0:79];                        // half 0: 0..39, half 1: 40..79
@@ -111,7 +121,7 @@ module wb_video (
 
     // ---- pixels: picture row (v - 40) / 2, column h / 2 ---------------------------
     wire [9:0] sv      = v - 10'd40;
-    wire       shown   = enable && h < 10'd640 && v >= 10'd40 && v < 10'd440;
+    wire       shown   = running && h < 10'd640 && v >= 10'd40 && v < 10'd440;
     wire [6:0] byte_ix = (sv[1] ? 7'd40 : 7'd0) + {1'b0, h[9:4]};   // h / 16: 8 pixels x 2
     wire [7:0] cur     = linebuf[byte_ix];
     wire       bit_on  = cur[3'd7 - h[3:1]];
