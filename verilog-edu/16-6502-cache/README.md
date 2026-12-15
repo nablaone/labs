@@ -40,6 +40,7 @@ those writes to time them. The cache makes the routine 22 times faster.
 | Dir / file | What it is |
 |---|---|
 | `cache/wb_cache.v` | The cache: a slave on the system bus, a master on a private bus to the flash controller |
+| `cache/model.go` | The same cache as a Go program (`go run cache/model.go`): hits, misses, and a conflict between code 256 bytes apart |
 | `flash/wb_spiflash.v` | The controller, now with `CYC` and `CTI` inputs for bursts |
 | `firmware/` | No copy loop; the linker places all code in flash (`CODE` at `$E000`) |
 | the rest | As in 15 |
@@ -81,6 +82,35 @@ wire hit = valid[a_line] && tags[a_line] == a_tag;
 ```
 
 That single comparator is the heart of every cache.
+
+### The same in Go
+
+`cache/model.go` is the cache as software, useful for checking the reasoning
+before the Verilog:
+
+```go
+tag, index, offset := split(addr)
+l := &c.lines[index]                 // no search: the index *is* the location
+if l.valid && l.tag == tag {         // hit
+    return l.data[offset]
+}
+c.flash.ReadBurst(addr&^7, l.data[:]) // miss: fetch the whole line
+l.valid, l.tag = true, tag
+```
+
+```
+go run cache/model.go
+$2123 -> tag $21, line 4, byte 3
+cache off                          hits     0  misses    0  flash clocks  332000
+cold: first pass                   hits    35  misses    5  flash clocks    1000
+warm: the other 99 passes          hits  3960  misses    0  flash clocks       0
+conflict: $2100 and $2200 in turn  hits  1400  misses  200  flash clocks   40000
+no conflict: $2100 and $2208       hits  1598  misses    2  flash clocks     400
+```
+
+The last two lines are the weak spot of direct mapping, explained below: two
+pieces of code 256 bytes apart share a line and evict each other on every
+visit.
 
 ### Hit and miss
 
