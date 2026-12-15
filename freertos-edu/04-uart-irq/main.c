@@ -1,77 +1,18 @@
-#include <stddef.h>
-#include <stdint.h>
-#include <string.h>
+/* Lesson 04: an interrupt-driven UART receiver, split Linux-style into a
+ * top half and a bottom half.
+ *
+ * Top half: freertos_risc_v_application_interrupt_handler(), a strong
+ * definition that replaces the port's weak one. The port's trap handler calls
+ * it on the ISR stack for every interrupt except the timer tick. It claims the
+ * interrupt from the PLIC, empties the UART FIFO into a stream buffer, and
+ * completes the claim.
+ *
+ * Bottom half: vUartRxTask, an ordinary task that blocks on the stream buffer
+ * and runs a tiny shell. `make test` types the lines from test.in. */
 #include "FreeRTOS.h"
 #include "task.h"
-#include "queue.h"
 #include "stream_buffer.h"
-
-/* ------------------------------------------------------------------------ */
-/* QEMU 'virt' devices                                                       */
-/* ------------------------------------------------------------------------ */
-
-/* NS16550A UART. Registers are 1 byte apart. */
-#define UART0           ( ( volatile uint8_t * ) 0x10000000UL )
-#define UART_RBR        0       /* read:  receive buffer           */
-#define UART_THR        0       /* write: transmit holding         */
-#define UART_IER        1       /* interrupt enable                */
-#define UART_FCR        2       /* write: FIFO control             */
-#define UART_MCR        4       /* modem control                   */
-#define UART_LSR        5       /* line status                     */
-#define UART_IER_RDA    0x01    /* interrupt on "received data available" */
-#define UART_FCR_ENABLE 0x01    /* enable the 16-byte FIFOs        */
-#define UART_FCR_CLEAR  0x06    /* clear RX and TX FIFOs           */
-#define UART_MCR_OUT2   0x08    /* gates the IRQ line on real 16550s */
-#define UART_LSR_DR     0x01    /* data ready                      */
-#define UART_LSR_THRE   0x20    /* transmit holding register empty */
-#define UART0_IRQ       10      /* PLIC source number on 'virt'    */
-
-/* PLIC. Context 0 = hart 0, machine mode. */
-#define PLIC_BASE                0x0C000000UL
-#define PLIC_PRIORITY( irq )     ( *( volatile uint32_t * ) ( PLIC_BASE + 4UL * ( irq ) ) )
-#define PLIC_ENABLE_CTX0         ( *( volatile uint32_t * ) ( PLIC_BASE + 0x2000UL ) )  /* sources 0-31 */
-#define PLIC_THRESHOLD_CTX0      ( *( volatile uint32_t * ) ( PLIC_BASE + 0x200000UL ) )
-#define PLIC_CLAIM_CTX0          ( *( volatile uint32_t * ) ( PLIC_BASE + 0x200004UL ) )
-
-#define MCAUSE_INTERRUPT         0x80000000UL
-#define MCAUSE_MACHINE_EXTERNAL  11
-
-/* ------------------------------------------------------------------------ */
-/* UART output (polled, task context only)                                   */
-/* ------------------------------------------------------------------------ */
-
-static void uart_putc( char c )
-{
-    while( ( UART0[ UART_LSR ] & UART_LSR_THRE ) == 0 ) { }
-    UART0[ UART_THR ] = ( uint8_t ) c;
-}
-
-static void uart_puts( const char * s )
-{
-    taskENTER_CRITICAL();   /* keep lines from different tasks from interleaving */
-    while( *s ) { if( *s == '\n' ) uart_putc( '\r' ); uart_putc( *s++ ); }
-    taskEXIT_CRITICAL();
-}
-
-static void uart_putu( uint32_t v )
-{
-    char buf[ 11 ]; int i = 10; buf[ i ] = 0;
-    do { buf[ --i ] = ( char ) ( '0' + v % 10 ); v /= 10; } while( v );
-    uart_puts( &buf[ i ] );
-}
-
-/* Exit QEMU through the SiFive test device. */
-static void qemu_exit( uint32_t code )
-{
-    *( volatile uint32_t * ) 0x00100000UL = ( code << 16 ) | ( code ? 0x3333 : 0x5555 );
-    for( ;; ) { }
-}
-
-/* Freestanding build: the kernel needs these from libc. */
-void * memset( void * d, int c, size_t n ) { uint8_t * p = d; while( n-- ) *p++ = ( uint8_t ) c; return d; }
-void * memcpy( void * d, const void * s, size_t n ) { uint8_t * p = d; const uint8_t * q = s; while( n-- ) *p++ = *q++; return d; }
-int memcmp( const void * a, const void * b, size_t n ) { const uint8_t * p = a, * q = b; for( ; n; n--, p++, q++ ) if( *p != *q ) return *p - *q; return 0; }
-size_t strlen( const char * s ) { size_t n = 0; while( s[ n ] ) n++; return n; }
+#include "board.h"
 
 static int str_eq( const char * a, const char * b ) { while( *a && *a == *b ) { a++; b++; } return *a == *b; }
 
@@ -210,48 +151,13 @@ static void vUartRxTask( void * pv )
     }
 }
 
-/* ------------------------------------------------------------------------ */
-/* Queue demo from before: five messages, then the tasks just stay idle      */
-/* ------------------------------------------------------------------------ */
-
-static QueueHandle_t xQueue;
-
-static void vSender( void * pv )
-{
-    ( void ) pv;
-    TickType_t xLast = xTaskGetTickCount();
-    for( uint32_t i = 1; i <= 5; i++ )
-    {
-        vTaskDelayUntil( &xLast, pdMS_TO_TICKS( 500 ) );
-        xQueueSend( xQueue, &i, portMAX_DELAY );
-    }
-    vTaskDelete( NULL );
-}
-
-static void vReceiver( void * pv )
-{
-    ( void ) pv;
-    uint32_t v;
-    for( ;; )
-    {
-        xQueueReceive( xQueue, &v, portMAX_DELAY );
-        uart_puts( "[tick " ); uart_putu( xTaskGetTickCount() );
-        uart_puts( "] received " ); uart_putu( v ); uart_puts( "\n" );
-    }
-}
-
-/* ------------------------------------------------------------------------ */
-
 int main( void )
 {
-    uart_puts( "FreeRTOS " tskKERNEL_VERSION_NUMBER " on RV32 (QEMU virt)\n" );
+    uart_puts( "FreeRTOS " tskKERNEL_VERSION_NUMBER " on RV32 (QEMU virt): 04-uart-irq\n" );
 
-    xQueue = xQueueCreate( 4, sizeof( uint32_t ) );
     xRxStream = xStreamBufferCreate( 128, 1 );  /* wake the reader as soon as 1 byte arrives */
-    configASSERT( xQueue && xRxStream );
+    configASSERT( xRxStream );
 
-    xTaskCreate( vSender, "send", configMINIMAL_STACK_SIZE, NULL, 2, NULL );
-    xTaskCreate( vReceiver, "recv", configMINIMAL_STACK_SIZE, NULL, 1, NULL );
     /* Highest application priority: typed keys are handled straight after the ISR. */
     xTaskCreate( vUartRxTask, "uart_rx", configMINIMAL_STACK_SIZE * 2, NULL, 3, NULL );
 
@@ -262,13 +168,3 @@ int main( void )
     qemu_exit( 1 );
     return 0;
 }
-
-void vAssertCalled( const char * file, int line )
-{
-    taskDISABLE_INTERRUPTS();
-    uart_puts( "ASSERT " ); uart_puts( file ); uart_puts( ":" ); uart_putu( ( uint32_t ) line ); uart_puts( "\n" );
-    qemu_exit( 2 );
-}
-
-void vApplicationMallocFailedHook( void ) { uart_puts( "malloc failed\n" ); qemu_exit( 3 ); }
-void vApplicationStackOverflowHook( TaskHandle_t t, char * n ) { ( void ) t; uart_puts( "stack overflow: " ); uart_puts( n ); uart_puts( "\n" ); qemu_exit( 4 ); }
