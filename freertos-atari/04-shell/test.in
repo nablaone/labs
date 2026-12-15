@@ -1,0 +1,14 @@
+help
+sleep 3
+tasks
+top
+heap
+uptime
+bg
+suspend clock
+sleep 2
+tasks
+resume clock
+mem 1c0
+foo
+exit

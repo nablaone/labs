@@ -31,7 +31,7 @@ $(LESSONS): deps
 
 check:
 	@ok=1; \
-	for t in git $(CC65) $(CA65) $(CL65) $(ATARI800); do \
+	for t in git $(CC65) $(CA65) $(CL65) $(AR65) $(ATARI800); do \
 	  if command -v $$t >/dev/null 2>&1; then echo "ok       $$t"; else echo "MISSING  $$t"; ok=0; fi; \
 	done; \
 	if [ $$ok = 0 ]; then echo; echo "Install with: brew install cc65 atari800"; exit 1; fi

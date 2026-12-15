@@ -35,6 +35,7 @@ deps: $(addsuffix /.fetched,$(DEP_DIRS))
 CC65     ?= cc65
 CA65     ?= ca65
 CL65     ?= cl65
+AR65     ?= ar65
 ATARI800 ?= atari800
 # Which machine and OS the emulator runs: make test OS=osb
 #   altirra    Atari 800,   the emulator's built-in AltirraOS (default, no ROM files)

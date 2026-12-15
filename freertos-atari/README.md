@@ -41,12 +41,14 @@ Avoid the emulator's monitor (F8) when atari800 runs inside a tool without a
 terminal, such as a Claude Code `!` command. The monitor reads commands from
 the terminal, and without one it prints "Invalid command!" forever.
 
-Each lesson builds `build/<lesson>.xex` (about 30 KB) and a linker map.
+Each lesson builds `build/<lesson>.xex` (22-30 KB), a linker map, and the
+compiler's assembly output (`build/*.s`), which shows what cc65 made of the C.
 `make test` runs atari800 with SDL's dummy video and audio drivers and
 `-turbo`. The program writes its output to the screen and also to
 `H1:LOG.TXT`. The emulator maps H1: to `build/h/` on the host. When it
 finishes, it writes `H1:RESULT.TXT`. The emulator never exits by itself, so the
-test waits for that file and then kills it.
+test waits for that file and then kills it. If a lesson has a `test.in`, the
+test copies it to `H1:INPUT.TXT`, and the program reads it as typed input.
 
 ## Lessons
 
@@ -55,6 +57,29 @@ test waits for that file and then kills it.
 | `01-hello` | one task, `vTaskDelay`, the 10 Hz tick |
 | `02-tasks` | two busy tasks at equal priority time-sliced by the tick IRQ; a higher-priority monitor preempts them |
 | `03-queue` | a queue between two tasks; blocking receive; `xTaskDelayUntil` |
+| `04-shell` | three tasks: a command line, a seconds counter in the top right corner, prime search in the background. Commands look inside the running kernel (below) |
+
+### 04-shell
+
+| Task | Priority | Does |
+|---|---|---|
+| `clock` | 3 | counts seconds once a second, in the status line |
+| `shell` | 2 | reads the keyboard every tick (100 ms), echoes, runs commands |
+| `bg` | 1 | searches for primes forever, never blocks: it gets all the time the others leave, and the idle task starves |
+
+| Command | Shows |
+|---|---|
+| `tasks` | every task: state (`run rdy blk sus`), priority, fewest stack bytes ever free, the address of its task control block (TCB), and of its saved context (the TCB's first field, `pxTopOfStack`) |
+| `top` | CPU share and time per task: FreeRTOS run-time stats, timed by the OS's 50 Hz frame counter |
+| `heap` | heap size, free now, least ever free |
+| `uptime` | seconds and tick count |
+| `bg` | primes found so far |
+| `suspend NAME`, `resume NAME` | stop and restart a task. A suspended `clock` stops counting; resumed, it catches up at once, because `xTaskDelayUntil` keeps the missed wake-up times |
+| `mem HEXADDR` | 64 bytes of memory. Try a `ctx` address from `tasks`: 26 zero-page bytes (`sp` first), then n, then the n bytes of that task's hardware stack. Or `mem 1c0`: the top of the running shell's own hardware stack |
+| `sleep SECONDS`, `exit` | block the shell; end the program |
+
+Exercise: add `prio NAME N` (`vTaskPrioritySet`) and raise `bg` above the
+shell. What happens to the keyboard?
 
 ## How the port works
 
@@ -107,14 +132,19 @@ the bytes being read. While restoring, S is set to its final value *before*
 the bytes above it are written. Either way, anything an NMI pushes lands below
 the data.
 
-## Memory (lesson 03)
+## Memory (lesson 04, the largest)
 
 | Range | What |
 |---|---|
 | `$0082-$009D` | cc65 zero page (26 bytes) + the port's copy pointer |
-| `$2000-$9307` | code: kernel about 20 KB, cc65 runtime + conio + stdio, port, lesson |
-| `$9308-$A749` | data and BSS, including the 4 KB FreeRTOS heap (all task stacks and TCBs) |
-| up to `$BC1F` | cc65's 2 KB main C stack under the screen; about 3 KB free |
+| `$2000-$8F80` | code: kernel, cc65 runtime + stdio, port, board, lesson |
+| `$8F81-$A663` | constants, data and BSS, including the 4 KB FreeRTOS heap (all task stacks and TCBs) |
+| up to `$BC1F` | about 3.5 KB free, then cc65's 2 KB main C stack under the screen |
+
+To save room, the build compiles with `-Or` rather than the faster `-Oirs`,
+which inlines runtime calls and is about 4 KB bigger. It also links the
+kernel as a library (`build/freertos.lib`), so a lesson without queues doesn't
+carry `queue.c`. Lessons 01 and 02 are 22 KB, 03 and 04 are 28-30 KB.
 
 ## Running on real hardware
 
@@ -124,11 +154,16 @@ the Atari OS, so it loads like any other program:
 - **Loading:** from DOS (DOS 2.5: `L`, Binary Load) or straight from a
   disk/SD device that boots executables: SIO2SD, SDrive, FujiNet, or SIO2PC
   with a PC-side program loader.
-- **48 KB RAM and BASIC off.** The program occupies `$2000-$A74A`, which
-  overlaps the BASIC ROM at `$A000`. On an XL/XE, hold OPTION while switching
+- **48 KB RAM and BASIC off.** The larger lessons reach past `$A000`, where
+  the BASIC ROM would be. On an XL/XE, hold OPTION while switching
   on; on an 800, remove the BASIC cartridge.
 - **Output:** screen only. Real machines have no `H:` device, so the log file
   isn't written. After `PASS` the program halts: press RESET or switch off.
+- **Keyboard** (04): read from the OS's key register `CH` and translated with
+  a table in `board.c`. The OS keyboard routine is not used, because it can
+  wait for a second key (after CAPS or the Atari key) and would freeze the
+  machine inside a critical section. No key click. Lower case is the default.
+  Shift gives capitals and symbols, and Delete is backspace.
 - **PAL vs NTSC:** the tick divider assumes PAL (`configPOKEY_CLOCK_HZ
   63337`). On an NTSC machine (63920 Hz) the tick runs about 1% fast; change
   the value in `common/FreeRTOSConfig.h` for exact timing.
@@ -148,8 +183,8 @@ OS-B and the XL OS, which real machines run.
 | `port/portmacro.h` | 8-bit types, 16-bit ticks, critical sections, yield |
 | `port/port.c` | initial task frame, POKEY timer setup |
 | `port/portasm.s` | context save/restore, yield, tick ISR |
-| `common/FreeRTOSConfig.h` | 10 Hz tick, 256-byte task stacks, 4 KB heap, no timers or mutexes |
-| `common/board.c`, `board.h` | console (screen + `H1:LOG.TXT`), `lesson_done`, hooks |
+| `common/FreeRTOSConfig.h` | 10 Hz tick, 256-byte task stacks, 4 KB heap, no timers or mutexes. A lesson adds settings in its own `lesson_config.h` |
+| `common/board.c`, `board.h` | screen driver: status line + scrolling rows, own cursor, copy to `H1:LOG.TXT`. Keyboard / `H1:INPUT.TXT` input, number formatting, run-time stats clock, `lesson_done`, hooks |
 | `common.mk`, `deps.mk` | build/run/test rules; fetching FreeRTOS; tools and emulator flags |
 
 ## Things that tripped us up
@@ -165,3 +200,6 @@ OS-B and the XL OS, which real machines run.
   separately.
 - Atari text ends lines with `$9B`, which isn't valid UTF-8, so macOS `tr`
   and `grep` need `LC_ALL=C`.
+- An empty `.SECONDARY:` (meant to keep the `.s` files) marks *every* target
+  as secondary, and make then skips relinking when a missing secondary file
+  (a new `freertos.lib`) is all that changed. List the files instead.
