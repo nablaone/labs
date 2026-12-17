@@ -50,7 +50,7 @@ implement, a skeleton with the structure already written, and a test suite.
 |---|---|---|---|
 | 33 | `dff` | one D flip-flop | `always @(posedge clk)`, `<=` |
 | 34 | `dff-reset-enable` | the same with synchronous reset and enable | priority of reset over enable |
-| 35 | `register` | an 8-bit register with load | a flip-flop per bit, a bus in and out |
+| 35 | `register` | a 16-bit register with byte enables | a flip-flop per bit; writing part of a word |
 | 36 | `counter` | up counter with enable and wrap | state + next-state logic |
 | 37 | `edge-detector` | a one-clock pulse on a rising edge | remembering the previous value |
 | 38 | `tick-generator` | an enable pulse every N clocks | prescaler (no clock dividing) |
@@ -74,8 +74,8 @@ implement, a skeleton with the structure already written, and a test suite.
 
 | # | State |
 |---|---|
-| 22-26 | written |
-| 27-48 | planned |
+| 22-36 | written |
+| 37-48 | planned |
 
 Reference solutions aren't in the repository yet (where to keep them is
 undecided). Every exercise's test was checked against one while it was written.
