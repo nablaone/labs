@@ -1,7 +1,11 @@
 # Run every example: make        (or: make clean, make lint)
-EXAMPLES := $(sort $(patsubst %/,%,$(wildcard [0-9][0-9]-*/)))
+# Exercises (directories with a .exercise file) are skeletons until solved, so
+# they're left out here; make exercises runs them and lists which ones pass.
+ALL       := $(sort $(patsubst %/,%,$(wildcard [0-9][0-9]-*/)))
+EXERCISES := $(sort $(patsubst %/.exercise,%,$(wildcard [0-9][0-9]-*/.exercise)))
+EXAMPLES  := $(filter-out $(EXERCISES),$(ALL))
 
-.PHONY: all sim lint clean $(EXAMPLES)
+.PHONY: all sim lint clean exercises $(ALL)
 all sim:
 	@pass=0; fail=0; \
 	for d in $(EXAMPLES); do \
@@ -18,8 +22,16 @@ lint:
 	done; \
 	test $$fail -eq 0
 
-clean:
-	@for d in $(EXAMPLES); do $(MAKE) --no-print-directory -C $$d $@; done
+exercises:
+	@pass=0; \
+	for d in $(EXERCISES); do \
+	  if $(MAKE) --no-print-directory -C $$d sim >/dev/null 2>&1; then echo "  done  $$d"; pass=$$((pass+1)); \
+	  else echo "  todo  $$d"; fi; \
+	done; \
+	printf '\n%d of %d exercises pass\n' $$pass $(words $(EXERCISES))
 
-$(EXAMPLES):
+clean:
+	@for d in $(ALL); do $(MAKE) --no-print-directory -C $$d $@; done
+
+$(ALL):
 	@$(MAKE) --no-print-directory -C $@ sim

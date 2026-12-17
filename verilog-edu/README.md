@@ -21,6 +21,7 @@ brew install cc65                    # optional: 14's firmware assembler (the bu
 
 ```
 make                  # compile and simulate every example, print a summary
+make exercises        # the exercises (22 on): which ones pass
 make 03-dff           # just one example
 make lint             # Verilator lint of every design, ok/FAILED per example
 
@@ -34,6 +35,13 @@ make clean
 
 Build output goes to `build/` in each example: `sim` (compiled simulation),
 `sim.log`, and `wave.vcd` (waveforms).
+
+## Exercises
+
+Lessons 01-21 are finished designs to read. From 22 on, the directories are
+**exercises** to write: a skeleton with a TODO region, a test suite, and a
+goal. See [EXERCISES.md](EXERCISES.md) for how they work and the plan
+(22-48: gates, then clocked logic, then buses and putting parts together).
 
 ## Examples
 
