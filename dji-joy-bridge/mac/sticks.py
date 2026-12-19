@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Live view of the remote's stick channels, with min/max per channel.
 
-Plan step 1: move one control at a time and watch which channel swings
-through 364..1684. Channels 2 and 3 (left stick) are verified; 0, 1
-(right stick) and 4 (camera wheel) are still assumptions.
+Move a control and watch its channel swing through 364..1684. The
+labels are verified (calibrate.py): 0 right X, 1 right Y, 2 left Y,
+3 left X, 4 camera wheel.
 
     python3 mac/sticks.py            # Ctrl-C to quit
     python3 mac/sticks.py --raw      # one line per reply, for logging
@@ -16,7 +16,7 @@ import time
 import duml
 from remote import Remote
 
-LABELS = ["right X?", "right Y?", "left Y", "left X", "wheel?", "?", "?", "?"]
+LABELS = ["right X", "right Y", "left Y", "left X", "wheel", "?", "?", "?"]
 
 
 def bar(v, width=31):

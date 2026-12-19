@@ -29,7 +29,7 @@ from serialport import VID_ESPRESSIF, Port, find_ports
 # Which remote channel drives which gamepad axis, and whether to flip it.
 # Gamepad convention: left stick = X/Y, right stick = Z/Rz. Liftoff lets
 # you assign and invert axes in its calibration anyway, so this only has
-# to be consistent. Channels 0, 1 and 4 are still to be verified (step 1).
+# to be consistent. Verified with calibrate.py (same as axis_map.json).
 AXIS_MAP = [
     # (channel, invert)       gamepad axis   remote control (mode 2)
     (3, False),               # X            left X: yaw

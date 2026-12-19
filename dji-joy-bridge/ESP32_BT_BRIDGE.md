@@ -64,12 +64,14 @@ src | dst | seq_lo | seq_hi | attr | cmdset | cmd | payload... | crc16_lo | crc1
 
 | Channel | Meaning | Status |
 |---|---|---|
-| 0 | Right stick X | assumed (RC-N1 layout), **to verify** |
-| 1 | Right stick Y | assumed, **to verify** |
-| 2 | Left stick Y | ✅ verified full range |
-| 3 | Left stick X | ✅ verified full range |
-| 4 | Camera wheel | assumed, **to verify** |
+| 0 | Right stick X, right = higher | ✅ verified (calibrate.py, 2026-12-20) |
+| 1 | Right stick Y, up = higher | ✅ verified |
+| 2 | Left stick Y, up = higher | ✅ verified |
+| 3 | Left stick X, right = higher | ✅ verified |
+| 4 | Camera wheel, right = higher | ✅ verified |
 | 5–7 | unknown (stayed at 1024) | — |
+
+All channels move independently through the full 364…1684 range.
 
 Polling at ~20 Hz worked at first; 100 Hz (pipelined) works too, see step 3.
 
@@ -79,8 +81,8 @@ their scratchpad.
 
 ## Plan
 
-1. **Verify channels:** move the right stick and the wheel while logging, and confirm
-   channels 0, 1 and 4.
+1. ✅ **Verify channels:** done with `mac/calibrate.py` (2026-12-20). The RC-N1 layout
+   holds and nothing is inverted (table above). Saved in `mac/axis_map.json`.
 2. **ESP32 firmware** (ESP-IDF on an ESP32-C3 Super Mini, forked from `../dcc`;
    the skeleton is in `main/`):
    - ✅ BLE HID gamepad module on NimBLE (`main/gamepad.c`: HID-over-GATT with HID,

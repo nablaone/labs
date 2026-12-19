@@ -145,7 +145,7 @@ def decode_sticks(payload):
     """Stick reply payload -> list of raw channel values (364..1684).
 
     Layout: 1 status byte, then one [flag, lo, hi] group per channel.
-    Channel meaning (RC-N1 layout, partly verified, see ESP32_BT_BRIDGE.md):
+    Channel meaning (verified with calibrate.py, see ESP32_BT_BRIDGE.md):
     0 right X, 1 right Y, 2 left Y, 3 left X, 4 camera wheel, 5-7 unknown.
     """
     return [payload[i + 1] | payload[i + 2] << 8 for i in range(1, len(payload) - 2, 3)]

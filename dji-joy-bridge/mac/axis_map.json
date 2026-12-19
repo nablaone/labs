@@ -1,0 +1,29 @@
+{
+  "axes": [
+    {
+      "axis": "X",
+      "channel": 3,
+      "invert": false
+    },
+    {
+      "axis": "Y",
+      "channel": 2,
+      "invert": false
+    },
+    {
+      "axis": "Z",
+      "channel": 0,
+      "invert": false
+    },
+    {
+      "axis": "Rz",
+      "channel": 1,
+      "invert": false
+    },
+    {
+      "axis": "Slider",
+      "channel": 4,
+      "invert": false
+    }
+  ]
+}
