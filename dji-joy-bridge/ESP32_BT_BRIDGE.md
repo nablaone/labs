@@ -73,11 +73,9 @@ src | dst | seq_lo | seq_hi | attr | cmdset | cmd | payload... | crc16_lo | crc1
 
 Polling at ~20 Hz worked. The target is 100 Hz.
 
-Working prototype scripts, in the scratchpad for now. Move them into this repo before relying on them:
-
-- `duml.py`: CRC and frame build/parse helpers
-- `sticks.py`: live stick reader
-- `scan.py`: component version scan
+The Mac-side tools are in `mac/` (`duml.py`, `sticks.py`, `scan.py`, `bridge.py`).
+They were rewritten from the notes above; the earlier prototypes were lost with
+their scratchpad.
 
 ## Plan
 
@@ -97,10 +95,14 @@ Working prototype scripts, in the scratchpad for now. Move them into this repo b
      after 200 ms without a frame. Verified 2026-12-20 with a test sender: 300/300
      frames at 100 Hz, bad-xor frame dropped, CR/LF bytes in values and stray junk
      didn't open the CLI, failsafe centred the axes.
-3. **Mac bridge script** (`bridge.py`):
-   - Auto-detect the DJI port (VID `0x2ca3`) and the ESP32 port.
-   - Poll the sticks at ~100 Hz and map 364–1684 to the gamepad range.
-   - Forward each sample to the ESP32. Reconnect automatically if either device drops.
+3. **Mac bridge script** (`mac/bridge.py`):
+   - ✅ Auto-detects the DJI port (VID `0x2ca3`, the one of its two ports that answers)
+     and the ESP32 port (VID `0x303a`).
+   - ✅ Polls at 100 Hz, pipelined (up to 4 requests in flight), maps 364–1684 to
+     ±32767 through `AXIS_MAP`, forwards each reading, reconnects if either drops.
+   - Verified 2026-12-20 against the ESP32 with `--demo` (no remote): steady
+     100 frames/s, no errors. **Still to test with the real remote**: CRC16 on live
+     frames, whether the remote keeps up with 100 Hz pipelined requests.
 4. **Pair** "DJI Bridge" in macOS Bluetooth settings.
 5. **Liftoff:** Settings → Controls → select the device → run the calibration wizard.
    Assign throttle, yaw, pitch and roll.

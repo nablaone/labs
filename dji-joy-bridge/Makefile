@@ -3,7 +3,7 @@ IDF_TARGET ?= esp32c3
 APP_DIR := $(CURDIR)
 BUILD_DIR := build
 
-.PHONY: image build monitor shell flash clean
+.PHONY: image build monitor shell flash clean bridge
 
 image:
 	docker build -t $(IMAGE) .
@@ -51,6 +51,11 @@ monitor:
 shell: image
 	docker run --rm -it -v $(APP_DIR):/app -w /app $(IMAGE) bash
 
+
+# Mac side: DJI remote -> ESP32 (see mac/bridge.py). Holds the ESP32's
+# port, so it can't run at the same time as `make monitor`.
+bridge:
+	python3 mac/bridge.py
 
 clean:
 	rm -rf $(BUILD_DIR) sdkconfig sdkconfig.old

@@ -14,7 +14,32 @@ Started as a stripped copy of [`../dcc`](../dcc): the console, heartbeat
 task and Docker build came over, nothing DCC-specific did. So far it
 advertises as the BLE gamepad "DJI Bridge" and takes stick frames from
 the Mac over USB serial; until the first frame arrives it sweeps its
-axes with a test pattern. The Mac script (`bridge.py`) is next.
+axes with a test pattern. `mac/bridge.py` reads the remote and feeds it.
+
+## Mac scripts (`mac/`)
+
+Python 3, standard library only (nothing to install). Devices are found
+by USB vendor ID (DJI `0x2ca3`, Espressif `0x303a`), so port numbers
+don't matter.
+
+```sh
+make bridge                       # = python3 mac/bridge.py: remote -> ESP32, run while playing
+python3 mac/bridge.py --demo      # no remote: sine waves through the ESP32 path
+python3 mac/sticks.py             # live channel view with min/max (plan step 1)
+python3 mac/scan.py               # version query on every DUML address
+```
+
+- `duml.py`: DUML CRCs, frame build, streaming parser, stick and version
+  decoding. The protocol notes are in [ESP32_BT_BRIDGE.md](ESP32_BT_BRIDGE.md).
+- `serialport.py`: raw serial port, port lookup by vendor ID via `ioreg`.
+- `remote.py`: finds the DUML port of the remote (of its two, the one
+  that answers) and polls the sticks.
+- `bridge.py`: polls at 100 Hz with up to 4 requests in flight (so the
+  rate isn't capped by the USB round trip), maps channels to axes
+  (`AXIS_MAP` at the top) and sends each reading to the ESP32.
+  Reconnects if either device is unplugged. `-v` shows the ESP32's logs.
+
+`bridge.py` holds the ESP32's port, so stop it before `make monitor`.
 
 ## Serial frames from the Mac
 
