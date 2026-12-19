@@ -90,12 +90,13 @@ Working prototype scripts, in the scratchpad for now. Move them into this repo b
      5 axes (X, Y, Z, Rz, Slider) plus 8 unused buttons. Verified 2026-12-20: the Mac
      pairs (Just Works, bonded) and registers a HID Game Pad over BLE. It chose a
      15 ms connection interval; the sweep test pattern streamed with no lost reports.
-   - Serial protocol from the Mac: a simple fixed frame such as
-     `0xAA 0x55 | 5× int16 LE | xor checksum`. On the C3 it arrives on the same
-     USB-Serial/JTAG port as the console, so the console task has to tell binary
-     frames (`0xAA 0x55`) apart from typed CLI input.
-   - Send a BLE report only when the values change. Re-centre the axes if no frame
-     arrives for 200 ms (failsafe).
+   - ✅ Serial receiver (`main/serial_link.c`, format in `main/serial_link.h`): frame
+     `0xAA 0x55 | 5× int16 LE | xor of the 10 value bytes`, on the same USB-Serial/JTAG
+     port as the console. The console hands raw bytes to the parser first; Enter only
+     opens the CLI while no frames are flowing. Report only on change; axes re-centre
+     after 200 ms without a frame. Verified 2026-12-20 with a test sender: 300/300
+     frames at 100 Hz, bad-xor frame dropped, CR/LF bytes in values and stray junk
+     didn't open the CLI, failsafe centred the axes.
 3. **Mac bridge script** (`bridge.py`):
    - Auto-detect the DJI port (VID `0x2ca3`) and the ESP32 port.
    - Poll the sticks at ~100 Hz and map 364–1684 to the gamepad range.

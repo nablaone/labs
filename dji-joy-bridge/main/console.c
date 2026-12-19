@@ -154,14 +154,42 @@ static void run_cli(void)
 	}
 }
 
-/* Waits for Enter while logs are flowing normally; switches into CLI mode
- * once it sees one, then goes back to waiting once run_cli() returns. */
+static console_rx_hook_t rx_hook;
+
+void console_set_rx_hook(console_rx_hook_t hook)
+{
+	rx_hook = hook;
+}
+
+/*
+ * Waits for Enter while logs are flowing normally; switches into CLI mode
+ * once it sees one, then goes back to waiting once run_cli() returns.
+ *
+ * Reads straight from the USB-Serial/JTAG driver, not stdin: the VFS
+ * layer turns every received '\r' into '\n' (set up in console_init()
+ * for linenoise), which is right for typing but would corrupt binary
+ * frames for the rx hook. stdin is unbuffered, so nothing is left
+ * stranded in a stdio buffer when run_cli() switches over to it.
+ *
+ * The read returns as soon as any bytes are in the driver's ring
+ * buffer, so a frame is handed on within one USB packet's time.
+ */
 void console_task(void *arg)
 {
+	uint8_t buf[64];
+
 	while (1) {
-		int c = fgetc(stdin);
-		if (c == '\n' || c == '\r') {
-			run_cli();
+		int n = usb_serial_jtag_read_bytes(buf, sizeof(buf), portMAX_DELAY);
+		for (int i = 0; i < n; i++) {
+			if (rx_hook && rx_hook(buf[i])) {
+				continue;
+			}
+			if (buf[i] == '\n' || buf[i] == '\r') {
+				/* Rest of buf is dropped: it's typing that
+				 * raced the prompt. */
+				run_cli();
+				break;
+			}
 		}
 	}
 }

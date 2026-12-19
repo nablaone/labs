@@ -12,8 +12,18 @@ the plan: [ESP32_BT_BRIDGE.md](ESP32_BT_BRIDGE.md).
 Firmware for an **ESP32-C3 Super Mini** in plain ESP-IDF (FreeRTOS).
 Started as a stripped copy of [`../dcc`](../dcc): the console, heartbeat
 task and Docker build came over, nothing DCC-specific did. So far it
-advertises as the BLE gamepad "DJI Bridge" and sweeps its axes with a
-test pattern. The serial receiver from the Mac is next.
+advertises as the BLE gamepad "DJI Bridge" and takes stick frames from
+the Mac over USB serial; until the first frame arrives it sweeps its
+axes with a test pattern. The Mac script (`bridge.py`) is next.
+
+## Serial frames from the Mac
+
+Same USB port as the console. 13 bytes per frame:
+`0xAA 0x55 | 5× int16 LE (X, Y, Z, Rz, Slider; -32767..32767) | xor of
+the 10 value bytes`. No baud rate (USB CDC). The format is documented in
+`main/serial_link.h`. With no frame for 200 ms the axes go back to centre.
+While frames are flowing, Enter doesn't open the CLI (a value byte can
+be 0x0D), so stop the Mac script before using the CLI.
 
 ## Pairing
 
@@ -55,13 +65,16 @@ commands: `help`, `version`, `exit`, plus:
   (stops the sweep). `pad center` sets them all to 0.
 - `pad btn <mask>`: the 8 buttons, bit 0 = button 1.
 - `pad unpair`: forget all bonded hosts.
+- `link [clear]`: serial frames: receiving / failsafe, frame rate, last
+  axes received, counters (frames, bad xor, sync lost, junk, failsafes).
 
 ## Layout (`main/`)
 
 - `main.c`: orchestration only. Init modules, register CLI commands,
   create tasks.
 - `console.c/.h`: USB-Serial/JTAG driver + esp_console/linenoise REPL,
-  run as `console_task`.
+  run as `console_task`. While the CLI is closed it reads raw bytes and
+  offers each to an rx hook first, so a binary protocol shares the port.
 - `heartbeat_task.c/.h`: toggles the onboard LED (GPIO8) every 500 ms.
   The template for new task modules.
 - `gamepad.c/.h`: BLE HID gamepad, HID over GATT on NimBLE: HID,
@@ -69,4 +82,7 @@ commands: `help`, `version`, `exit`, plus:
   and 5 signed 16-bit axes (X, Y, Z, Rz, Slider), encrypted and bonded
   link. `gamepad_set_axes()` notifies the Mac only when a value changes.
   `gamepad_task` runs the test pattern. Provides the `pad` CLI command.
+- `serial_link.c/.h`: the rx hook. Byte-wise parser for the frames
+  above, feeding `gamepad_set_axes()`, plus `serial_link_task`
+  (200 ms failsafe, frame-rate meter). Provides the `link` CLI command.
 - `node_config.h`: pins and `FIRMWARE_VERSION`.
