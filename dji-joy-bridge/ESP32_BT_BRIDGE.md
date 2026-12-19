@@ -85,9 +85,11 @@ Working prototype scripts, in the scratchpad for now. Move them into this repo b
    channels 0, 1 and 4.
 2. **ESP32 firmware** (ESP-IDF on an ESP32-C3 Super Mini, forked from `../dcc`;
    the skeleton is in `main/`):
-   - BLE HID gamepad module on NimBLE (HID-over-GATT: HID service with a
-     report map, battery and device-info services, bonding).
-   - Device name "DJI Bridge", 5 axes (X, Y, Z, Rz, Slider), no buttons needed initially.
+   - ✅ BLE HID gamepad module on NimBLE (`main/gamepad.c`: HID-over-GATT with HID,
+     battery and device-info services, bonding). Device name "DJI Bridge",
+     5 axes (X, Y, Z, Rz, Slider) plus 8 unused buttons. Verified 2026-12-20: the Mac
+     pairs (Just Works, bonded) and registers a HID Game Pad over BLE. It chose a
+     15 ms connection interval; the sweep test pattern streamed with no lost reports.
    - Serial protocol from the Mac: a simple fixed frame such as
      `0xAA 0x55 | 5× int16 LE | xor checksum`. On the C3 it arrives on the same
      USB-Serial/JTAG port as the console, so the console task has to tell binary

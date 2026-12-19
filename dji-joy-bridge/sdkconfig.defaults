@@ -5,15 +5,15 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 # ESP32-C3FH4: 4MB flash embedded in the chip package.
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 
-# BLE HID gamepad (planned module, see ESP32_BT_BRIDGE.md): NimBLE host,
-# peripheral role only, one host (the Mac) at a time. Commented out for
-# now: CMakeLists.txt builds only `main` and what it requires, so until
-# main/CMakeLists.txt lists `bt` these symbols don't exist and Kconfig
-# warns about them. Uncomment together with adding `bt nvs_flash` to
-# PRIV_REQUIRES (then `make clean` so sdkconfig is regenerated).
-# CONFIG_BT_ENABLED=y
-# CONFIG_BT_NIMBLE_ENABLED=y
-# CONFIG_BT_NIMBLE_ROLE_CENTRAL=n
-# CONFIG_BT_NIMBLE_ROLE_OBSERVER=n
-# CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
-# CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y
+# BLE HID gamepad (main/gamepad.c): NimBLE host, peripheral role only,
+# one host (the Mac) at a time.
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=n
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=n
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
+CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y
+
+# Keep bonds (pairing keys) in NVS across reboots, so the Mac reconnects
+# without re-pairing. Off by default in NimBLE.
+CONFIG_BT_NIMBLE_NVS_PERSIST=y

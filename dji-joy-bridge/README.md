@@ -12,8 +12,17 @@ the plan: [ESP32_BT_BRIDGE.md](ESP32_BT_BRIDGE.md).
 Firmware for an **ESP32-C3 Super Mini** in plain ESP-IDF (FreeRTOS).
 Started as a stripped copy of [`../dcc`](../dcc): the console, heartbeat
 task and Docker build came over, nothing DCC-specific did. So far it
-boots, blinks and has a CLI. The serial receiver and the HID gamepad
-are next.
+advertises as the BLE gamepad "DJI Bridge" and sweeps its axes with a
+test pattern. The serial receiver from the Mac is next.
+
+## Pairing
+
+Pair **DJI Bridge** in System Settings → Bluetooth (Just Works, no PIN).
+The board keeps the bond in NVS, so the Mac reconnects by itself after a
+reset. While the test pattern runs, all five axes swing slowly through
+their full range, each at its own speed (4–8 s), so any controller
+tester shows whether the Mac sees it. If pairing gets stuck, run
+`pad unpair` and remove the device on the Mac too.
 
 ## Build / flash / monitor
 
@@ -36,8 +45,16 @@ plugging in.
 ## CLI
 
 Logs flow normally. Press **Enter** to switch to the `djb>` prompt (logs
-are silenced while you're in it), and type `exit` to leave. Commands:
-`help`, `version`, `exit`.
+are silenced while you're in it), and type `exit` to leave. Built-in
+commands: `help`, `version`, `exit`, plus:
+
+- `pad`: gamepad state (advertising / encrypted / streaming), connection
+  interval chosen by the Mac, bonded hosts, current axes, report counters.
+- `pad sweep [on|off]`: the test pattern, on at boot.
+- `pad set <x> <y> <z> <rz> <slider>`: set axes by hand, -32767..32767
+  (stops the sweep). `pad center` sets them all to 0.
+- `pad btn <mask>`: the 8 buttons, bit 0 = button 1.
+- `pad unpair`: forget all bonded hosts.
 
 ## Layout (`main/`)
 
@@ -47,4 +64,9 @@ are silenced while you're in it), and type `exit` to leave. Commands:
   run as `console_task`.
 - `heartbeat_task.c/.h`: toggles the onboard LED (GPIO8) every 500 ms.
   The template for new task modules.
+- `gamepad.c/.h`: BLE HID gamepad, HID over GATT on NimBLE: HID,
+  Device Information and Battery services, a report map with 8 buttons
+  and 5 signed 16-bit axes (X, Y, Z, Rz, Slider), encrypted and bonded
+  link. `gamepad_set_axes()` notifies the Mac only when a value changes.
+  `gamepad_task` runs the test pattern. Provides the `pad` CLI command.
 - `node_config.h`: pins and `FIRMWARE_VERSION`.
