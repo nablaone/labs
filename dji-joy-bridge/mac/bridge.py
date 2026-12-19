@@ -14,7 +14,9 @@ Note it holds the ESP32's USB port: stop it before `make monitor`.
 """
 
 import argparse
+import json
 import math
+import os
 import select
 import struct
 import sys
@@ -37,6 +39,9 @@ AXIS_MAP = [
     (4, False),               # Slider       camera wheel
 ]
 
+# calibrate.py writes the measured mapping here; it wins over AXIS_MAP.
+MAP_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "axis_map.json")
+
 AXIS_MAX = 32767
 MAX_IN_FLIGHT = 4      # requests sent without a reply before we stop and wait
 REPLY_TIMEOUT = 0.1    # s; after this with no reply, forget the in-flight count
@@ -49,8 +54,19 @@ def scale(raw, invert=False):
     return int(max(-AXIS_MAX, min(AXIS_MAX, round(v))))
 
 
-def axes_from_channels(ch):
-    return [scale(ch[c], inv) if c < len(ch) else 0 for c, inv in AXIS_MAP]
+def load_axis_map():
+    """axis_map.json from calibrate.py if it exists, else AXIS_MAP.
+    A channel of None (control not found) keeps that axis centred."""
+    try:
+        with open(MAP_FILE) as f:
+            axes = json.load(f)["axes"]
+        return [(a["channel"], a["invert"]) for a in axes], MAP_FILE
+    except FileNotFoundError:
+        return AXIS_MAP, "built-in AXIS_MAP (run calibrate.py to measure it)"
+
+
+def axes_from_channels(ch, axis_map=AXIS_MAP):
+    return [scale(ch[c], inv) if c is not None and c < len(ch) else 0 for c, inv in axis_map]
 
 
 def esp_frame(axes):
@@ -98,6 +114,10 @@ def open_esp(path=None):
 
 
 def run(args):
+    axis_map, source = load_axis_map()
+    print(f"axis map: {source}")
+    for name, (c, inv) in zip(("X", "Y", "Z", "Rz", "Slider"), axis_map):
+        print(f"  {name:<6} <- {'-' if c is None else f'ch{c}'}{' inverted' if inv else ''}")
     esp = remote = None
     waiting = None
     while True:
@@ -153,7 +173,7 @@ def run(args):
                     in_flight = max(0, in_flight - len(got))
                     last_reply = time.monotonic()
                     ch = got[-1]
-                    esp.write(esp_frame(axes_from_channels(ch)))
+                    esp.write(esp_frame(axes_from_channels(ch, axis_map)))
                     frames += 1
 
                 # ESP32 log output comes back on the same port: drain it

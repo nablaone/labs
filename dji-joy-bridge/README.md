@@ -25,7 +25,8 @@ don't matter.
 ```sh
 make bridge                       # = python3 mac/bridge.py: remote -> ESP32, run while playing
 python3 mac/bridge.py --demo      # no remote: sine waves through the ESP32 path
-python3 mac/sticks.py             # live channel view with min/max (plan step 1)
+python3 mac/calibrate.py          # step by step: which channel is which control -> mac/axis_map.json
+python3 mac/sticks.py             # live channel view with min/max
 python3 mac/scan.py               # version query on every DUML address
 ```
 
@@ -36,7 +37,8 @@ python3 mac/scan.py               # version query on every DUML address
   that answers) and polls the sticks.
 - `bridge.py`: polls at 100 Hz with up to 4 requests in flight (so the
   rate isn't capped by the USB round trip), maps channels to axes
-  (`AXIS_MAP` at the top) and sends each reading to the ESP32.
+  (`mac/axis_map.json` from `calibrate.py` if present, else `AXIS_MAP` at
+  the top) and sends each reading to the ESP32.
   Reconnects if either device is unplugged. `-v` shows the ESP32's logs.
 
 `bridge.py` holds the ESP32's port, so stop it before `make monitor`.
