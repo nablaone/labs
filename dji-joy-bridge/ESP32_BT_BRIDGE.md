@@ -71,7 +71,7 @@ src | dst | seq_lo | seq_hi | attr | cmdset | cmd | payload... | crc16_lo | crc1
 | 4 | Camera wheel | assumed, **to verify** |
 | 5–7 | unknown (stayed at 1024) | — |
 
-Polling at ~20 Hz worked. The target is 100 Hz.
+Polling at ~20 Hz worked at first; 100 Hz (pipelined) works too, see step 3.
 
 The Mac-side tools are in `mac/` (`duml.py`, `sticks.py`, `scan.py`, `bridge.py`).
 They were rewritten from the notes above; the earlier prototypes were lost with
@@ -100,9 +100,9 @@ their scratchpad.
      and the ESP32 port (VID `0x303a`).
    - ✅ Polls at 100 Hz, pipelined (up to 4 requests in flight), maps 364–1684 to
      ±32767 through `AXIS_MAP`, forwards each reading, reconnects if either drops.
-   - Verified 2026-12-20 against the ESP32 with `--demo` (no remote): steady
-     100 frames/s, no errors. **Still to test with the real remote**: CRC16 on live
-     frames, whether the remote keeps up with 100 Hz pipelined requests.
+   - Verified 2026-12-20 with the real remote: auto-detect picks `...3` of its two
+     ports, CRC16 checks out on live frames, and the remote answers 100 Hz
+     pipelined requests (100 replies/s, no CRC errors), all forwarded to the ESP32.
 4. **Pair** "DJI Bridge" in macOS Bluetooth settings.
 5. **Liftoff:** Settings → Controls → select the device → run the calibration wizard.
    Assign throttle, yaw, pitch and roll.

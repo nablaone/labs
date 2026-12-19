@@ -40,6 +40,9 @@ class Remote:
     def path(self):
         return self.port.path
 
+    def fileno(self):
+        return self.port.fileno()
+
     def request(self):
         self.seq = (self.seq + 1) & 0xFFFF
         self.port.write(duml.stick_request(self.seq))
