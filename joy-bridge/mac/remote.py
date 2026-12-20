@@ -1,4 +1,4 @@
-"""The DJI remote: find its DUML port and poll the sticks.
+"""The RC-N2 remote: find its DUML port and poll the sticks.
 
 The RC-N2 exposes two CDC-ACM ports; only one answers DUML (the doc saw
 the ...3 one active, ...5 silent, and the numbers change on reconnect),
@@ -9,7 +9,7 @@ import select
 import time
 
 import duml
-from serialport import VID_DJI, Port, find_ports
+from serialport import VID_REMOTE, Port, find_ports
 
 
 class Remote:
@@ -20,9 +20,9 @@ class Remote:
 
     @classmethod
     def open(cls, timeout=0.5):
-        """Opens the first DJI port that answers a stick request, or
+        """Opens the first remote port that answers a stick request, or
         returns None if there's no remote (or none answers)."""
-        for path in find_ports(VID_DJI):
+        for path in find_ports(VID_REMOTE):
             try:
                 port = Port(path)
             except OSError:

@@ -54,7 +54,7 @@
 
 static const char *TAG = "gamepad";
 
-#define DEVICE_NAME "DJI Bridge"
+#define DEVICE_NAME "Joy Bridge"
 
 /* GAP appearance "Gamepad" (Bluetooth Assigned Numbers, category HID). */
 #define APPEARANCE_GAMEPAD 0x03C4

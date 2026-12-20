@@ -13,11 +13,11 @@
 #include "node_config.h"
 #include "console.h"
 
-#define CLI_PROMPT "djb> "
+#define CLI_PROMPT "jb> "
 
 static int cmd_version(int argc, char **argv)
 {
-	printf("dji-joy-bridge %s (ESP-IDF %s)\n", FIRMWARE_VERSION, esp_get_idf_version());
+	printf("joy-bridge %s (ESP-IDF %s)\n", FIRMWARE_VERSION, esp_get_idf_version());
 	return 0;
 }
 

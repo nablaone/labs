@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 /*
- * BLE HID gamepad ("DJI Bridge"): a HID-over-GATT (HOGP) peripheral on
+ * BLE HID gamepad ("Joy Bridge"): a HID-over-GATT (HOGP) peripheral on
  * NimBLE that the Mac pairs with like any Bluetooth game controller.
  *
  * Report layout (report ID 1, 11 bytes, see the report map in gamepad.c):

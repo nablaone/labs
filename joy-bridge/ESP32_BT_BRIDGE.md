@@ -1,14 +1,14 @@
-# DJI RC-N2 → ESP32 Bluetooth Gamepad Bridge (for Liftoff on macOS)
+# joy-bridge: RC-N2 remote → ESP32 Bluetooth Gamepad (for Liftoff on macOS)
 
 ## Goal
 
-Use the DJI RC-N2 remote (model **RC151**) as a joystick in **Liftoff** on macOS.
+Use the RC-N2 remote (model **RC151**) as a joystick in **Liftoff** on macOS.
 
 ## Problem
 
 - The RC-N2 does **not** show up as a USB joystick (HID). Over USB it only exposes
-  CDC-ACM serial ports and DJI vendor interfaces, so Liftoff can't see it.
-  Liftoff officially supports only the DJI FPV and Motion controllers.
+  CDC-ACM serial ports and vendor-specific interfaces, so Liftoff can't see it.
+  Liftoff officially supports only a few specific controllers, and this isn't one of them.
 - A software-only bridge on macOS isn't possible: creating a virtual HID joystick
   (`IOHIDUserDeviceCreateWithProperties`) requires the Apple-granted entitlement
   `com.apple.developer.hid.virtual.device`.
@@ -20,12 +20,12 @@ Use the DJI RC-N2 remote (model **RC151**) as a joystick in **Liftoff** on macOS
 ## Architecture
 
 ```
-DJI RC-N2 ──USB──▶ Mac script ──USB serial──▶ ESP32 ──BLE HID gamepad──▶ Mac ──▶ Liftoff
+RC-N2 remote ──USB──▶ Mac script ──USB serial──▶ ESP32 ──BLE HID gamepad──▶ Mac ──▶ Liftoff
 ```
 
 - **Mac script (Python)** polls the remote for stick positions over its serial port
   and forwards them to the ESP32.
-- **ESP32 firmware** presents itself as a Bluetooth LE HID gamepad ("DJI Bridge") and
+- **ESP32 firmware** presents itself as a Bluetooth LE HID gamepad ("Joy Bridge") and
   reports the received axis values.
 - Works with any ESP32 that has BLE: classic ESP32, S3, C3, C6 (not S2).
 - A classic ESP32 can't read the remote directly (no USB host), which is why the Mac
@@ -35,10 +35,10 @@ DJI RC-N2 ──USB──▶ Mac script ──USB serial──▶ ESP32 ──BL
 
 | Item | Value |
 |---|---|
-| USB VID / PID | `0x2ca3` (DJI) / `0x1020`, product "C5" |
+| USB VID / PID | `0x2ca3` / `0x1020`, product "C5" |
 | USB interfaces | 2× vendor (class 255, subclass 67, "HS/SS-Data Channel"), 2× CDC-ACM |
 | Serial ports | `/dev/cu.usbmodemXXX3` (active), `/dev/cu.usbmodemXXX5` (silent). The number changes on reconnect |
-| Protocol | DJI DUML. Frames start with `0x55` |
+| Protocol | DUML. Frames start with `0x55` |
 | Unsolicited traffic | ~1 Hz status frame, cmdset `0x06`, cmd `0x1e`, src `0x06` → dst `0x0a` |
 | Responders | `0x06` (RC main, "rc151"), `0x0e` (RC radio module, "rc151b rc ver.a"). No drone linked |
 
@@ -86,7 +86,7 @@ their scratchpad.
 2. **ESP32 firmware** (ESP-IDF on an ESP32-C3 Super Mini, forked from `../dcc`;
    the skeleton is in `main/`):
    - ✅ BLE HID gamepad module on NimBLE (`main/gamepad.c`: HID-over-GATT with HID,
-     battery and device-info services, bonding). Device name "DJI Bridge",
+     battery and device-info services, bonding). Device name "Joy Bridge",
      5 axes (X, Y, Z, Rz, Slider) plus 8 unused buttons. Verified 2026-12-20: the Mac
      pairs (Just Works, bonded) and registers a HID Game Pad over BLE. It chose a
      15 ms connection interval; the sweep test pattern streamed with no lost reports.
@@ -98,14 +98,14 @@ their scratchpad.
      frames at 100 Hz, bad-xor frame dropped, CR/LF bytes in values and stray junk
      didn't open the CLI, failsafe centred the axes.
 3. **Mac bridge script** (`mac/bridge.py`):
-   - ✅ Auto-detects the DJI port (VID `0x2ca3`, the one of its two ports that answers)
+   - ✅ Auto-detects the remote's port (VID `0x2ca3`, the one of its two ports that answers)
      and the ESP32 port (VID `0x303a`).
    - ✅ Polls at 100 Hz, pipelined (up to 4 requests in flight), maps 364–1684 to
      ±32767 through `AXIS_MAP`, forwards each reading, reconnects if either drops.
    - Verified 2026-12-20 with the real remote: auto-detect picks `...3` of its two
      ports, CRC16 checks out on live frames, and the remote answers 100 Hz
      pipelined requests (100 replies/s, no CRC errors), all forwarded to the ESP32.
-4. **Pair** "DJI Bridge" in macOS Bluetooth settings.
+4. **Pair** "Joy Bridge" in macOS Bluetooth settings.
 5. **Liftoff:** Settings → Controls → select the device → run the calibration wizard.
    Assign throttle, yaw, pitch and roll.
 

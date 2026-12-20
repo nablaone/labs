@@ -1,4 +1,4 @@
-IMAGE ?= dji-joy-bridge-esp32-idf-dev
+IMAGE ?= joy-bridge-esp32-idf-dev
 IDF_TARGET ?= esp32c3
 APP_DIR := $(CURDIR)
 BUILD_DIR := build
@@ -39,20 +39,20 @@ flash: build
 # minicom's default hardware/software flow control is a well-known cause of
 # "I don't see what I type" on ESP32 boards -- minicom withholds display
 # waiting on flow-control signals the board never asserts. Fixed by
-# generating a minimal per-user minicom profile (~/.minirc.dji-joy-bridge)
+# generating a minimal per-user minicom profile (~/.minirc.joy-bridge)
 # with both off, idempotent (only written if missing) rather than
 # touching the user's default minirc.dfl.
-MINIRC := $(HOME)/.minirc.dji-joy-bridge
+MINIRC := $(HOME)/.minirc.joy-bridge
 monitor:
 	$(if $(PORT),,$(error No PORT found -- is the ESP32 plugged in? Or pass PORT=/dev/cu.usbmodemXXXX))
 	@test -f $(MINIRC) || printf 'pu rtscts           No\npu xonxoff          No\n' > $(MINIRC)
-	minicom -D $(PORT) -b 115200 dji-joy-bridge
+	minicom -D $(PORT) -b 115200 joy-bridge
 
 shell: image
 	docker run --rm -it -v $(APP_DIR):/app -w /app $(IMAGE) bash
 
 
-# Mac side: DJI remote -> ESP32 (see mac/bridge.py). Holds the ESP32's
+# Mac side: remote -> ESP32 (see mac/bridge.py). Holds the ESP32's
 # port, so it can't run at the same time as `make monitor`.
 bridge:
 	python3 mac/bridge.py

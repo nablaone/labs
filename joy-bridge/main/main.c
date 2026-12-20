@@ -33,5 +33,5 @@ void app_main(void)
 	xTaskCreate(serial_link_task, "link", 3072, NULL, 6, NULL);
 	xTaskCreate(console_task, "console", 4096, NULL, 5, NULL);
 
-	ESP_LOGI(TAG, "dji-joy-bridge %s up -- press Enter for the CLI", FIRMWARE_VERSION);
+	ESP_LOGI(TAG, "joy-bridge %s up -- press Enter for the CLI", FIRMWARE_VERSION);
 }

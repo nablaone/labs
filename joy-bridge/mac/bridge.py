@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""DJI remote -> ESP32 -> BLE gamepad. Run this while playing.
+"""Remote -> ESP32 -> BLE gamepad. Run this while playing.
 
 Polls the remote's sticks over DUML and forwards each reading to the
 ESP32 as a serial frame (format in ../main/serial_link.h). Both devices
@@ -130,7 +130,7 @@ def run(args):
         except OSError:
             pass
         if esp is None or remote is None:
-            msg = " and ".join(n for n, d in (("ESP32", esp), ("DJI remote", remote)) if d is None)
+            msg = " and ".join(n for n, d in (("ESP32", esp), ("remote", remote)) if d is None)
             if msg != waiting:
                 print(f"waiting for {msg} ...", flush=True)
                 waiting = msg

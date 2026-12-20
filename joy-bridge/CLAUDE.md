@@ -1,8 +1,8 @@
-# dji-joy-bridge
+# joy-bridge
 
-ESP32/ESP-IDF firmware that turns a DJI RC-N2 remote into a BLE HID
+ESP32/ESP-IDF firmware that turns an RC-N2 remote into a BLE HID
 gamepad for Liftoff on macOS. A Mac script reads the sticks over USB
-(DJI DUML) and forwards them to the ESP32 over serial. Design, verified
+(DUML protocol) and forwards them to the ESP32 over serial. Design, verified
 protocol facts and the plan are in `ESP32_BT_BRIDGE.md`.
 
 - Forked from `../dcc` with everything DCC-related (decoder, LEDs,

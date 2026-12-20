@@ -1,9 +1,9 @@
-# dji-joy-bridge
+# joy-bridge
 
-Use a DJI RC-N2 remote as a joystick in Liftoff on macOS:
+Use an RC-N2 remote as a joystick in Liftoff on macOS:
 
 ```
-DJI RC-N2 ──USB──▶ Mac script ──USB serial──▶ ESP32 ──BLE HID gamepad──▶ Mac ──▶ Liftoff
+RC-N2 remote ──USB──▶ Mac script ──USB serial──▶ ESP32 ──BLE HID gamepad──▶ Mac ──▶ Liftoff
 ```
 
 Why it has to be hardware, what's known about the remote's protocol, and
@@ -12,14 +12,14 @@ the plan: [ESP32_BT_BRIDGE.md](ESP32_BT_BRIDGE.md).
 Firmware for an **ESP32-C3 Super Mini** in plain ESP-IDF (FreeRTOS).
 Started as a stripped copy of [`../dcc`](../dcc): the console, heartbeat
 task and Docker build came over, nothing DCC-specific did. So far it
-advertises as the BLE gamepad "DJI Bridge" and takes stick frames from
+advertises as the BLE gamepad "Joy Bridge" and takes stick frames from
 the Mac over USB serial; until the first frame arrives it sweeps its
 axes with a test pattern. `mac/bridge.py` reads the remote and feeds it.
 
 ## Mac scripts (`mac/`)
 
 Python 3, standard library only (nothing to install). Devices are found
-by USB vendor ID (DJI `0x2ca3`, Espressif `0x303a`), so port numbers
+by USB vendor ID (remote `0x2ca3`, Espressif `0x303a`), so port numbers
 don't matter.
 
 ```sh
@@ -54,7 +54,7 @@ be 0x0D), so stop the Mac script before using the CLI.
 
 ## Pairing
 
-Pair **DJI Bridge** in System Settings → Bluetooth (Just Works, no PIN).
+Pair **Joy Bridge** in System Settings → Bluetooth (Just Works, no PIN).
 The board keeps the bond in NVS, so the Mac reconnects by itself after a
 reset. While the test pattern runs, all five axes swing slowly through
 their full range, each at its own speed (4–8 s), so any controller
@@ -81,7 +81,7 @@ plugging in.
 
 ## CLI
 
-Logs flow normally. Press **Enter** to switch to the `djb>` prompt (logs
+Logs flow normally. Press **Enter** to switch to the `jb>` prompt (logs
 are silenced while you're in it), and type `exit` to leave. Built-in
 commands: `help`, `version`, `exit`, plus:
 

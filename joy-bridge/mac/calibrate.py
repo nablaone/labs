@@ -59,7 +59,7 @@ def ask(prompt):
 def main():
     remote = Remote.open()
     if remote is None:
-        sys.exit("no DJI remote answering (plugged in, switched on, bridge.py stopped?)")
+        sys.exit("no remote answering (plugged in, switched on, bridge.py stopped?)")
     print(f"remote on {remote.path}\n")
 
     try:

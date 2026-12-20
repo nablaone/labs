@@ -11,7 +11,7 @@ import select
 import subprocess
 import termios
 
-VID_DJI = 0x2CA3
+VID_REMOTE = 0x2CA3  # the RC-N2 remote
 VID_ESPRESSIF = 0x303A
 
 

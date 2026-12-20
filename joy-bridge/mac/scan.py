@@ -26,7 +26,7 @@ def main():
 
     remote = Remote.open()
     if remote is None:
-        sys.exit("no DJI remote answering (is it plugged in and switched on?)")
+        sys.exit("no remote answering (is it plugged in and switched on?)")
     print(f"remote on {remote.path}")
 
     addrs = range(256) if args.all else [t | i << 5 for i in (0, 1) for t in range(32)]

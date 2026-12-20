@@ -37,7 +37,7 @@ def main():
 
     remote = Remote.open()
     if remote is None:
-        sys.exit("no DJI remote answering (is it plugged in and switched on?)")
+        sys.exit("no remote answering (is it plugged in and switched on?)")
     print(f"remote on {remote.path}")
 
     lo, hi = {}, {}

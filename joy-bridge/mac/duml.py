@@ -1,4 +1,4 @@
-"""DJI DUML protocol helpers: CRCs, frame build, streaming parse, stick decode.
+"""DUML protocol helpers: CRCs, frame build, streaming parse, stick decode.
 
 Frame layout (all fields little-endian):
 
