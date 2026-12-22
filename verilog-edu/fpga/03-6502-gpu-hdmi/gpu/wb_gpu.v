@@ -54,7 +54,11 @@ module wb_gpu #(
     output reg         vid_de,         // inside the 640x480 picture
     output wire        vid_pixel
 );
-    localparam N = ENGINES + 1;        // who writes pixels: the line engines, then the character engine
+    // Everything that writes pixels has an index in busy, start, req, gnt, px, py, pd:
+    //   0 .. ENGINES-1   the line engines
+    //   CHAR_ENG         the character engine, the last one
+    localparam CHAR_ENG = ENGINES;
+    localparam N        = ENGINES + 1;     // all of them
 
     // ---- registers -----------------------------------------------------------------
     reg  [8:0] x0, x1;
@@ -125,7 +129,7 @@ module wb_gpu #(
     always @(*) begin
         start = {N{1'b0}};
         if (head_valid && !hold) begin
-            if (is_char) start[ENGINES] = !busy[ENGINES];
+            if (is_char) start[CHAR_ENG] = !busy[CHAR_ENG];
             else for (e = ENGINES - 1; e >= 0; e = e - 1)
                 if (!busy[e]) begin start = {N{1'b0}}; start[e] = 1'b1; end   // the lowest free one
         end
@@ -164,10 +168,10 @@ module wb_gpu #(
         end
     endgenerate
 
-    char_engine u_char (.clk(clk), .rst(rst), .start(start[ENGINES]),
+    char_engine u_char (.clk(clk), .rst(rst), .start(start[CHAR_ENG]),
                         .x(head[33:25]), .y(head[24:17]), .code(head[6:0]), .opaque(head[34]),
-                        .busy(busy[ENGINES]), .req(req[ENGINES]), .px(px[ENGINES]), .py(py[ENGINES]),
-                        .pd(pd[ENGINES]), .gnt(gnt[ENGINES]));
+                        .busy(busy[CHAR_ENG]), .req(req[CHAR_ENG]), .px(px[CHAR_ENG]), .py(py[CHAR_ENG]),
+                        .pd(pd[CHAR_ENG]), .gnt(gnt[CHAR_ENG]));
 
     // ---- where a pixel lives ----------------------------------------------------------------
     function [1:0] bank_of(input [1:0] x, input y);
