@@ -1,11 +1,9 @@
 # 14's 6502 SoC on the Tang Nano 20K. The CPU, bus, RAM, framebuffer and UART
-# are used from 14-6502-soc as they are; this lesson adds the ROM, the SoC
-# wiring around it and the board top level.
-SOC    := ../../14-6502-soc
+# are copies of 14-6502-soc's, unchanged; new here are the ROM, the SoC wiring
+# around it and the board top level.
 DESIGN := top.v soc_fpga.v wb_rom.v \
-          $(SOC)/cpu/cpu6502_wb.v $(SOC)/cpu/cpu6502.v $(SOC)/cpu/alu6502.v \
-          $(SOC)/cpu/regs6502.v $(SOC)/cpu/pc6502.v $(SOC)/bus/wb_intercon.v \
-          $(SOC)/ram/wb_ram.v $(SOC)/framebuffer/wb_framebuffer.v $(SOC)/uart/wb_uart16550.v
+          cpu/cpu6502_wb.v cpu/cpu6502.v cpu/alu6502.v cpu/regs6502.v cpu/pc6502.v \
+          bus/wb_intercon.v ram/wb_ram.v framebuffer/wb_framebuffer.v uart/wb_uart16550.v
 TB     := tb.v
 include ../../common.mk
 include ../board.mk

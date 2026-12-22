@@ -2,8 +2,8 @@
 
 The SoC from `14-6502-soc` runs on the board: the 6502, the Wishbone bus,
 40 KB of RAM, the framebuffer and the 16550 UART, with the same firmware.
-The CPU, bus, RAM, framebuffer and UART files are used straight from
-`../../14-6502-soc`; this lesson adds the files below around them.
+The CPU, bus, RAM, framebuffer and UART files are unchanged copies of
+`14-6502-soc`'s; new in this lesson are the files below.
 
 | File | |
 |---|---|
@@ -82,14 +82,14 @@ asynchronous input, so it goes through two flip-flops first, like the
 UART's receive line.
 
 **Clock.** The 6502 runs at the oscillator's 27 MHz, 15 times the Atari's
-1.79 MHz. nextpnr reports about 48 MHz as the routed design's limit, so
+1.79 MHz. nextpnr reports about 47 MHz as the routed design's limit, so
 there is margin.
 
 ## Resources (from `build/nextpnr.log`)
 
 | | Used | Of |
 |---|---|---|
-| LUT4 | 1533 | 20 736 (7 %) |
+| LUT4 | 1590 | 20 736 (7 %) |
 | Flip-flops | 288 | 15 552 (2 %) |
 | Block RAM | 33 | 46: RAM 40 KB, framebuffer 8 KB, ROM 16 KB |
 

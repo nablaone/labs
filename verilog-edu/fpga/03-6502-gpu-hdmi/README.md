@@ -35,7 +35,7 @@ the expected picture as `build/screen.ppm`.
 
 ## Files
 
-| Here | |
+| New here | |
 |---|---|
 | `top.v` | clocks, reset, LEDs, colours |
 | `soc_gpu.v`, `bus/wb_intercon.v` | the system and its memory map |
@@ -46,8 +46,9 @@ the expected picture as `build/screen.ppm`.
 | `font/font8x8.hex` | the font: [font8x8](https://github.com/dhepper/font8x8) by Daniel Hepper, public domain |
 | `sim/` | simulation models of the four Gowin cells, lint settings |
 
-Used as they are: the CPUs, arbiter, RAM, UART and system control from
-`17-6502-dual`, `line_engine.v` from `21-6502-gpu`, `wb_rom.v` from `02-6502-soc`.
+Unchanged copies from earlier lessons: `cpu/`, `bus/wb_arbiter.v`, `ram/`,
+`uart/` and `sysctl/` from `17-6502-dual`, `gpu/line_engine.v` from
+`21-6502-gpu`, `rom/wb_rom.v` from `02-6502-soc`.
 
 ## Memory map
 
@@ -118,10 +119,10 @@ Colours: `INK` and `PAPER` in `top.v`.
 
 | | Used | Of |
 |---|---|---|
-| LUT4 | 4633 | 20 736 (22 %) |
+| LUT4 | 4425 | 20 736 (21 %) |
 | Flip-flops | 989 | 15 552 (6 %) |
 | Block RAM | 34 | 46 (73 %) |
-| Fastest clock | 42.9 MHz | 25.2 MHz needed |
+| Fastest clock | 49.8 MHz | 25.2 MHz needed |
 
 ## How it is tested
 

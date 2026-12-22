@@ -1,14 +1,12 @@
 # Two 6502 cores and a GPU on Wishbone, with HDMI, on the Tang Nano 20K.
-# The CPUs, arbiter, RAM, UART and system control are 17's, the line engine is
-# 21's and the ROM is 02's, all used as they are.
-DUAL   := ../../17-6502-dual
-GPU21  := ../../21-6502-gpu/gpu
-DESIGN := top.v soc_gpu.v bus/wb_intercon.v \
-          gpu/wb_gpu.v gpu/char_engine.v gpu/font_rom.v gpu/vram_bank.v $(GPU21)/line_engine.v \
-          hdmi/clocks.v hdmi/hdmi_out.v hdmi/tmds_encoder.v ../02-6502-soc/wb_rom.v \
-          $(DUAL)/cpu/cpu6502_wb.v $(DUAL)/cpu/cpu6502.v $(DUAL)/cpu/alu6502.v \
-          $(DUAL)/cpu/regs6502.v $(DUAL)/cpu/pc6502.v $(DUAL)/bus/wb_arbiter.v \
-          $(DUAL)/ram/wb_ram.v $(DUAL)/sysctl/wb_sysctl.v $(DUAL)/uart/wb_uart16550.v
+# The CPUs, arbiter, RAM, UART and system control are copies of 17's, the line
+# engine of 21's and the ROM of 02's, all unchanged.
+DESIGN := top.v soc_gpu.v \
+          cpu/cpu6502_wb.v cpu/cpu6502.v cpu/alu6502.v cpu/regs6502.v cpu/pc6502.v \
+          bus/wb_arbiter.v bus/wb_intercon.v ram/wb_ram.v rom/wb_rom.v \
+          uart/wb_uart16550.v sysctl/wb_sysctl.v \
+          gpu/wb_gpu.v gpu/line_engine.v gpu/char_engine.v gpu/font_rom.v gpu/vram_bank.v \
+          hdmi/clocks.v hdmi/hdmi_out.v hdmi/tmds_encoder.v
 TB     := tb.v sim/gowin_cells.v          # the PLL and the I/O serializers, for simulation
 LINT_DESIGN = sim/lint.vlt --top-module top $(DESIGN) sim/gowin_cells.v
 
