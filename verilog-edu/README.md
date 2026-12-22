@@ -124,3 +124,14 @@ goal. See [EXERCISES.md](EXERCISES.md) for how they work and the plan
 39. `21-6502-gpu`: double buffering: two pictures in VRAM, the engines draw into one while the scan-out shows the other, and a FLIP register swaps them in the vertical blank.
 40. `21-6502-gpu`: add a colour bit (set or clear) and keep the result in order: an erasing line must not finish before an earlier drawing line over the same pixels. Find the cheapest rule that guarantees it.
 41. `21-6502-gpu`: a filled-rectangle command: one command, thousands of pixels. Let an engine write 4 pixels per clock along a row (one per bank), and measure how the CPU's cost per pixel falls.
+
+## On a real FPGA
+
+`fpga/` holds designs for the **Tang Nano 20K** (Gowin GW2AR-18), built
+with open-source tools (yosys, nextpnr, apycula, openFPGALoader). Each one
+has a testbench, like the lessons above, plus `make bit` / `make load` /
+`make term`. Start with [`fpga/01-uart-echo`](fpga/01-uart-echo/README.md).
+
+- [`fpga/01-uart-echo`](fpga/01-uart-echo/README.md): first design on the board, a UART that echoes with the case swapped.
+- [`fpga/02-6502-soc`](fpga/02-6502-soc/README.md): the `14-6502-soc` system on the board, firmware in a block-RAM ROM, S1 as reset.
+- [`fpga/docs/tang-nano-20k.md`](fpga/docs/tang-nano-20k.md): the board's pins and parts, from the schematic (`fpga/docs/fetch.sh` downloads the vendor PDFs).
