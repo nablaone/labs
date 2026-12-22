@@ -1,6 +1,8 @@
 # Rules to put a design on the Tang Nano 20K. A lesson's Makefile sets
 #   DESIGN   - the synthesizable files (as for simulation)
 #   FPGA_TOP - the top module (default: top)
+#   SYNTH_ARGS - more options for synth_gowin (optional)
+#   SYNTH_PRE  - yosys commands to run before it, each ending in ; (optional)
 # and includes ../../common.mk and then this file.
 #
 # Toolchain (all open source):
@@ -19,6 +21,8 @@ DEVICE    := GW2AR-LV18QN88C8/I7
 FAMILY    := GW2A-18C
 BAUD      ?= 115200
 FREQ_MHZ  ?= 27
+SYNTH_ARGS ?=
+SYNTH_PRE  ?=
 # The debugger's second channel is the UART (the first is JTAG).
 PORT      ?= $(lastword $(sort $(wildcard /dev/cu.usbserial-*)))
 
@@ -32,7 +36,7 @@ bit: $(FS)
 
 # Synthesis: Verilog -> Gowin cells (LUT4, DFF, BSRAM, ...).
 $(SYNTH): $(DESIGN) | $(BUILD)
-	yosys -q -l $(BUILD)/yosys.log -p "read_verilog $(DESIGN); synth_gowin -top $(FPGA_TOP) -json $@"
+	yosys -q -l $(BUILD)/yosys.log -p "read_verilog $(DESIGN); $(SYNTH_PRE) synth_gowin $(SYNTH_ARGS) -top $(FPGA_TOP) -json $@"
 
 # Place and route: put the cells on the chip, connect them, check the timing.
 $(PNR): $(SYNTH) $(CST)

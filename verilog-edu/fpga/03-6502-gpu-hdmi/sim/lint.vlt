@@ -1,0 +1,11 @@
+`verilator_config
+// The Gowin cell models leave out what the design doesn't use.
+lint_off -rule UNUSEDSIGNAL -file "*gowin_cells.v"
+lint_off -rule UNUSEDPARAM  -file "*gowin_cells.v"
+lint_off -rule PROCASSINIT  -file "*gowin_cells.v"
+lint_off -rule BLKSEQ       -file "*gowin_cells.v"
+lint_off -rule WAITCONST    -file "*gowin_cells.v"
+// 17's RAM takes a 16-bit address; here it is 32 KB, and the interconnect
+// selects it only below $8000.
+lint_off -rule WIDTHTRUNC   -file "*wb_ram.v"
+lint_off -rule UNUSEDSIGNAL -file "*wb_ram.v"

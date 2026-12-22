@@ -134,4 +134,5 @@ has a testbench, like the lessons above, plus `make bit` / `make load` /
 
 - [`fpga/01-uart-echo`](fpga/01-uart-echo/README.md): first design on the board, a UART that echoes with the case swapped.
 - [`fpga/02-6502-soc`](fpga/02-6502-soc/README.md): the `14-6502-soc` system on the board, firmware in a block-RAM ROM, S1 as reset.
+- [`fpga/03-6502-gpu-hdmi`](fpga/03-6502-gpu-hdmi/README.md): two 6502 cores (17) and the GPU (21) on one Wishbone bus; the GPU also draws points and characters, and the picture goes to a monitor over HDMI.
 - [`fpga/docs/tang-nano-20k.md`](fpga/docs/tang-nano-20k.md): the board's pins and parts, from the schematic (`fpga/docs/fetch.sh` downloads the vendor PDFs).

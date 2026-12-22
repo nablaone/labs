@@ -33,7 +33,7 @@ FORCE:
 # Simulate: run it from the example directory (so $readmemh finds its files),
 # keep a log, and pass only if the testbench printed PASS.
 sim: $(SIM)
-	@$(VVP) -n $(SIM) | tee $(BUILD)/sim.log
+	@$(VVP) -n $(SIM) $(SIM_ARGS) | tee $(BUILD)/sim.log
 	@grep -q '^PASS' $(BUILD)/sim.log
 
 # Open the waveform (Surfer or GTKWave, whichever is installed).
