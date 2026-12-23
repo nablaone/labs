@@ -3,6 +3,7 @@
 #   make          firmware, then the unit tests and the whole computer simulated
 #   make fw       only the firmware: build/computer.bin (first run fetches FreeRTOS)
 #   make run      send the firmware to the board over the UART and start it
+#   make mctest   the multicore test on the board, for 40 seconds (then: make run)
 #   make unit     testbenches of the timer, UART and GPU
 #   make sim      the whole computer: types commands, checks UART and screen
 #   make bit      synthesize, place and route, pack: build/top.fs (about 1 minute)
@@ -16,7 +17,7 @@
 
 BUILD := build
 .DEFAULT_GOAL := test
-.PHONY: test fw run unit sim bit load flash term lint clean distclean
+.PHONY: test fw run mctest unit sim bit load flash term lint clean distclean
 test: unit sim
 
 $(BUILD):
@@ -37,8 +38,8 @@ FW_C   := $(wildcard fw/*.c) port/port.c
 KERN_C := tasks.c queue.c list.c heap_4.c
 OBJS   := $(addprefix $(BUILD)/,crt0.o portasm.o $(notdir $(FW_C:.c=.o)))
 KOBJS  := $(addprefix $(BUILD)/,$(KERN_C:.c=.o))
-vpath %.c fw port $(K) $(K)/portable/MemMang
-vpath %.s fw port
+vpath %.c fw port test $(K) $(K)/portable/MemMang
+vpath %.s fw port test
 
 fw: $(BUILD)/computer.bin
 
@@ -49,10 +50,10 @@ $(BUILD)/%.s: %.c $(K)/.fetched | $(BUILD)
 	 case "$<" in $(K)/*) grep -v Warning $(BUILD)/$*.err;; *) cat $(BUILD)/$*.err;; esac; exit $$rc
 $(BUILD)/%.o: $(BUILD)/%.s
 	@ca65 -t none -o $@ $<
-$(BUILD)/crt0.o $(BUILD)/portasm.o: $(BUILD)/%.o: %.s | $(BUILD)
+$(BUILD)/crt0.o $(BUILD)/portasm.o $(BUILD)/smp.o $(BUILD)/mc_asm.o: $(BUILD)/%.o: %.s | $(BUILD)
 	@echo "ca65  $<"
 	@ca65 -t none -o $@ $<
-.SECONDARY: $(patsubst %.o,%.s,$(filter-out %crt0.o %portasm.o,$(OBJS)) $(KOBJS))
+.SECONDARY: $(BUILD)/mc.s $(patsubst %.o,%.s,$(filter-out %crt0.o %portasm.o,$(OBJS)) $(KOBJS))
 
 $(BUILD)/freertos.lib: $(KOBJS)
 	@rm -f $@; ar65 a $@ $(KOBJS)
@@ -64,6 +65,15 @@ $(BUILD)/computer.bin: $(BUILD)/linked.bin tools/image.py
 run: $(BUILD)/computer.bin
 	@test -n "$(PORT)" || { echo "no /dev/cu.usbserial-* port: is the board plugged in?"; exit 1; }
 	@python3 tools/load.py $(PORT) $<
+
+# ---- the multicore test: another program for the boot ROM ----------------------------
+$(BUILD)/mctest.linked: $(BUILD)/crt0.o $(BUILD)/mc.o $(BUILD)/mc_asm.o $(BUILD)/smp.o fw/computer.cfg
+	ld65 -C fw/computer.cfg -m $(BUILD)/mctest.map -o $@ $(filter %.o,$^) none.lib
+$(BUILD)/mctest.bin: $(BUILD)/mctest.linked tools/image.py
+	@python3 tools/image.py $< $@
+mctest: $(BUILD)/mctest.bin
+	@test -n "$(PORT)" || { echo "no /dev/cu.usbserial-* port: is the board plugged in?"; exit 1; }
+	@python3 tools/load.py $(PORT) $< --watch 40
 
 # ---- the boot ROM: part of the hardware, in the bitstream ---------------------------
 $(BUILD)/boot.hex: boot/boot.s boot/boot.cfg | $(BUILD)
@@ -90,9 +100,9 @@ unit: | $(BUILD)
 $(BUILD)/vsoc/Vsoc: $(SOC_RTL) sim/computer.cpp sim/lint.vlt | $(BUILD)
 	@verilator --cc --exe --build -O3 --x-assign fast -CFLAGS -O2 -Wno-fatal --top-module soc --Mdir $(BUILD)/vsoc \
 	  sim/lint.vlt $(SOC_RTL) ../../sim/computer.cpp > $(BUILD)/verilator.log 2>&1 || { cat $(BUILD)/verilator.log; exit 1; }
-# Five parts of the test at the same time, each a computer of its own.
-SIM_PARTS := shell clock load reset boot
-sim: $(BUILD)/vsoc/Vsoc $(BUILD)/boot.hex $(BUILD)/computer.bin
+# Six parts of the test at the same time, each a computer of its own.
+SIM_PARTS := shell clock load reset boot mctest
+sim: $(BUILD)/vsoc/Vsoc $(BUILD)/boot.hex $(BUILD)/computer.bin $(BUILD)/mctest.bin
 	@for p in $(SIM_PARTS); do $(BUILD)/vsoc/Vsoc $$p > $(BUILD)/sim_$$p.log 2>&1 & done; wait; \
 	 rc=0; for p in $(SIM_PARTS); do cat $(BUILD)/sim_$$p.log; grep -q '^PASS' $(BUILD)/sim_$$p.log || rc=1; done; exit $$rc
 
@@ -108,8 +118,8 @@ $(BUILD)/synth.json: $(RTL) $(BUILD)/boot.hex font/font8x8.hex
 # nextpnr reports no problem: the same netlist works with another seed, and a bad
 # layout fails the same way at half the clock speed. The cause is not known. So
 # the seed is fixed to one tested on the board. After a change to the hardware,
-# test again, and if it doesn't boot: make bit SEED=12 (delete build/pnr.json first).
-SEED ?= 11
+# test again, and if it doesn't boot: make bit SEED=13 (delete build/pnr.json first).
+SEED ?= 12
 $(BUILD)/pnr.json: $(BUILD)/synth.json tangnano20k.cst
 	nextpnr-himbaechel -q -l $(BUILD)/nextpnr.log --json $< --write $@ --device GW2AR-LV18QN88C8/I7 \
 	  --vopt family=GW2A-18C --vopt cst=tangnano20k.cst --freq 27 --seed $(SEED)

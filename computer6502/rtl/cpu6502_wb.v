@@ -43,14 +43,14 @@ module cpu6502_wb #(
 );
     wire [15:0] addr;
     wire [7:0]  data_out, data_in;
-    wire        we, rdy;
+    wire        we, rdy, waiting;
 
     cpu6502 u_cpu (.clk(clk), .rst(rst), .irq(irq), .nmi(nmi), .rdy(rdy), .core_id(CORE_ID),
                    .addr(addr), .data_in(data_in), .data_out(data_out),
-                   .we(we), .sync(sync), .lock(lock));
+                   .we(we), .sync(sync), .waiting(waiting), .lock(lock));
 
     // ---- which side: private or shared ----
-    wire is_local = (addr < 16'h0200);
+    wire is_local = (addr < 16'h0200) && !waiting;
 
     // ---- private side: same timing as a bus slave (answer one clock later) ----
     reg [7:0] ram [0:511];
@@ -70,12 +70,12 @@ module cpu6502_wb #(
     always @(posedge clk)
         gap <= !rst && wb_ack_i && !lock;
 
-    assign wb_cyc_o = !rst && !gap && !is_local;
+    assign wb_cyc_o = !rst && !gap && !is_local && !waiting;    // in WAI: no access at all
     assign wb_stb_o = wb_cyc_o;
     assign wb_we_o  = we;
     assign wb_adr_o = addr;
     assign wb_dat_o = data_out;
 
-    assign rdy     = is_local ? lack : wb_ack_i;
+    assign rdy     = waiting ? 1'b1 : is_local ? lack : wb_ack_i;
     assign data_in = is_local ? local_dat : wb_dat_i;
 endmodule

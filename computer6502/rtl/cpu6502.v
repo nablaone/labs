@@ -53,13 +53,15 @@ module cpu6502 (
     output reg  [7:0]  data_out,
     output reg         we,          // write data_out to addr on this clock
     output reg         sync,        // this clock fetches an opcode
+    output wire        waiting,     // stopped in WAI: ignore addr, no bus access
     output wire        lock         // this access and the next belong together (read-modify-write)
 );
     // --- addressing modes ---
     localparam [4:0] M_IMP = 5'd0,  M_IMM = 5'd1,  M_ZP = 5'd2,    M_ZPX = 5'd3,   M_ZPY = 5'd4,
                      M_ABS = 5'd5,  M_ABSX = 5'd6, M_ABSY = 5'd7,  M_INDX = 5'd8,  M_INDY = 5'd9,
                      M_REL = 5'd10, M_JMP = 5'd11, M_JMPI = 5'd12, M_JSR = 5'd13,  M_RTS = 5'd14,
-                     M_RTI = 5'd15, M_BRK = 5'd16, M_PUSH = 5'd17, M_PULL = 5'd18, M_JAM = 5'd19;
+                     M_RTI = 5'd15, M_BRK = 5'd16, M_PUSH = 5'd17, M_PULL = 5'd18, M_JAM = 5'd19,
+                     M_WAI = 5'd20;
     // --- operations ---
     localparam [5:0] O_LDA = 6'd0,  O_LDX = 6'd1,  O_LDY = 6'd2,  O_STA = 6'd3,  O_STX = 6'd4,
                      O_STY = 6'd5,  O_ADC = 6'd6,  O_SBC = 6'd7,  O_AND = 6'd8,  O_ORA = 6'd9,
@@ -75,7 +77,7 @@ module cpu6502 (
     // --- states: which clock of the instruction ---
     localparam [3:0] S_RST0 = 4'd0, S_RST1 = 4'd1, S_FETCH = 4'd2, S_T1 = 4'd3, S_T2 = 4'd4,
                      S_T3 = 4'd5,   S_T4 = 4'd6,   S_T5 = 4'd7,    S_T6 = 4'd8, S_ACC = 4'd9,
-                     S_RMW1 = 4'd10, S_RMW2 = 4'd11, S_JAM = 4'd12;
+                     S_RMW1 = 4'd10, S_RMW2 = 4'd11, S_JAM = 4'd12, S_WAI = 4'd13;
     // --- ALU operations (as in alu6502.v) ---
     localparam [3:0] OP_ADC = 4'd0, OP_SBC = 4'd1, OP_CMP = 4'd2, OP_AND = 4'd3, OP_ORA = 4'd4,
                      OP_EOR = 4'd5, OP_ASL = 4'd6, OP_LSR = 4'd7, OP_ROL = 4'd8, OP_ROR = 4'd9;
@@ -242,6 +244,10 @@ module cpu6502 (
             8'hF1: decode = {M_INDY, O_SBC   };   // SBC indy
             8'hF5: decode = {M_ZPX,  O_SBC   };   // SBC zpx
             8'hF6: decode = {M_ZPX,  O_INC   };   // INC zpx
+            // WAI: stop until an interrupt is requested, off the bus. As on the 65C02:
+            // with I = 1 it only wakes up and goes on with the next instruction, so
+            // SEI / check for work / WAI / CLI can't miss an interrupt in between.
+            8'hCB: decode = {M_WAI,  O_NOP   };   // WAI (new)
             8'hF8: decode = {M_IMP,  O_SED   };   // SED imp
             8'hF9: decode = {M_ABSY, O_SBC   };   // SBC absy
             8'hFD: decode = {M_ABSX, O_SBC   };   // SBC absx
@@ -268,6 +274,7 @@ module cpu6502 (
     // operand (S_ACC), writes it back unchanged (S_RMW1) and writes the result
     // (S_RMW2). lock is high during the first two, so the bus is not given to
     // another master until the last write: the instruction is atomic.
+    assign waiting = (state == S_WAI);
     assign lock = (state == S_ACC && is_rmw) || (state == S_RMW1);
 
     reg [7:0]  adl, adh;          // effective address being built; branch offset in adl
@@ -429,8 +436,11 @@ module cpu6502 (
                 M_REL:  begin adl_load = 1'b1; pc_inc = 1'b1; if (taken) next = S_T2; end
                 M_RTS, M_RTI, M_PUSH, M_PULL: next = S_T2;          // dummy read at PC
                 M_BRK:  begin pc_inc = (int_kind == K_NONE); next = S_T2; end   // BRK skips a byte
+                M_WAI:  next = S_WAI;                               // dummy read at PC
                 default: next = S_JAM;
             endcase
+
+            S_WAI: if (!irq && !nmi_pending) next = S_WAI;
 
             S_T2: case (mode)
                 M_ZPX, M_ZPY: begin addr_sel = A_EA; adl_index = 1'b1; next = S_ACC; end

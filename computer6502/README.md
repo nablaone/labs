@@ -14,6 +14,7 @@ make bit      # the hardware: synthesis, place and route: build/top.fs (about 1.
 make load     # the hardware into the FPGA (gone at power-off)
 make flash    # the hardware into the board's flash (there at every power-on)
 make run      # send the firmware over the UART and start it (a few seconds)
+make mctest   # the multicore test on the board for 40 seconds; then make run
 make term     # serial terminal, 115200 baud; quit with Ctrl-A, then X
 ```
 
@@ -90,6 +91,7 @@ at the top of `boot/boot.s`.
 | `$F100` | GPU: lines, points, characters, 320x200 |
 | `$F200` | timer: 100 Hz tick (interrupt), free-running 100 us counter |
 | `$F300` | system control: start core 1, LEDs, reset |
+| `$F400` | interrupt controller: which core gets which interrupt, and doorbells between the cores |
 | `$F800-$FFFF` | boot ROM, 2 KB; 1.4 KB free |
 
 The registers are described at the top of each file in `rtl/`.
@@ -97,6 +99,30 @@ The registers are described at the top of each file in `rtl/`.
 New in the hardware, compared with the system it comes from: the timer, the
 UART's FIFO, the GPU's ERASE bit (a line can clear pixels, which removes an old
 clock hand), software reset, the boot ROM and the memory map.
+
+## For two cores
+
+What an operating system on both cores needs. The hardware and the locks are
+ready and tested; the FreeRTOS port still runs on core 0 only.
+
+| | |
+|---|---|
+| Who am I? | `CID` (opcode `$02`): A = core number |
+| Atomic step | memory `LSR`, `INC`, ...: the other core can't get in between |
+| Locks | `port/smp.s`: two recursive locks built on `LSR`, as FreeRTOS wants them |
+| Interrupt the other core | doorbells (`rtl/wb_intc.v`), about 17 us from core to core in C |
+| Sleep | `WAI` (opcode `$CB`, as on the 65C02): stops until an interrupt, off the bus |
+
+**Why WAI matters.** The cores share one bus, and a core in a waiting loop
+fetches instructions all the time. That slows the other core to 74 % of its
+speed; with `WAI`, it keeps 100 %. With interrupts masked, `WAI` only wakes up.
+So the idle loop `sei`, look for work, `wai`, `cli` can't miss an interrupt.
+
+`test/mc.c` tests all this without FreeRTOS: memory, atomic instructions, locks,
+doorbells, interrupt routing, sleeping, stopping core 1, and everything at once.
+To check the test itself, bugs were planted in the hardware: no bus lock, `WAI`
+on the bus, `WAI` that needs I = 0, one answer for both doorbells, a shared zero
+page. It fails with each of them.
 
 ## The FreeRTOS port
 
@@ -117,8 +143,8 @@ kernel is the unmodified V11.3.3.
 ## Tests
 
 `make unit` tests the timer, the UART FIFO and the GPU's ERASE bit. `make sim`
-runs the real firmware on the whole computer (without the PLL and the HDMI
-pins) in five parallel parts. It types commands, and compares the screen, pixel
+runs the real firmware and the multicore test on the whole computer (without the PLL and the HDMI
+pins) in six parallel parts. It types commands, and compares the screen, pixel
 by pixel, with a terminal and a clock drawn independently from the UART's
 output. The clock test saves `build/screen.ppm`.
 
@@ -126,8 +152,9 @@ output. The clock test saves `build/screen.ppm`.
 
 On the board, 4 of 15 placements of an earlier version (firmware in ROM) crashed at boot, each in its
 own way but the same way every time, although nextpnr reported no problem. With the
-boot ROM, 4 of 4 were good; that is too few to say the problem is gone. The
-firmware is no longer part of the bitstream, so changing it can't change the
+boot ROM, 4 of 4 were good. With the interrupt controller, 2 of 4 are bad (seeds
+11 and 14: one is silent, one drops every second character), so seed 12 is used.
+The firmware is no longer part of the bitstream, so changing it can't change the
 placement. What is known:
 
 - The same netlist works with other seeds, so the Verilog and firmware are fine.
@@ -143,5 +170,4 @@ may be affected too.
 
 - Booting from an SD card, with the same image file. The boot ROM has room for it.
 - The board's 8 MB SDRAM, through a window in the address space.
-- FreeRTOS on both cores. Each core's zero page and stack are private, so a
-  task's context must be moved by the core that ran it.
+- FreeRTOS on both cores, on top of what `make mctest` tests.

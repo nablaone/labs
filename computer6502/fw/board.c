@@ -14,6 +14,7 @@ void board_init( void )
     UART_DLL = UART_DIVISOR;
     UART_DLM = 0;
     UART_LCR = LCR_8N1;
+    INT_ENABLE( 0 ) = INT_UART | INT_TIMER;
     con_mutex = xSemaphoreCreateMutex();
     SYS_CORES = CORES_BOTH;                 /* RAM is ready: core 1 may start */
 }

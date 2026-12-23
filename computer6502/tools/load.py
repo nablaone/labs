@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Send a program image to the computer's boot ROM and start it.
-usage: load.py PORT image.bin        (protocol: boot/boot.s)"""
+usage: load.py PORT image.bin [--watch SECONDS]        (protocol: boot/boot.s)
+--watch: for test programs. Shows the output for that long, or until a line
+starts with FAIL. Succeeds if there was a PASS and no FAIL."""
 import binascii, os, select, subprocess, sys, termios, time
 
 ACK, NAK = 0x06, 0x15
@@ -79,4 +81,19 @@ while time.time() < end:
     out += read(0.05)
 if ACK not in out:
     sys.exit('the boot ROM refused the image: ' + repr(out))
-print(out[out.index(ACK) + 1:].decode('latin1').replace('\r', '').strip())
+out = out[out.index(ACK) + 1:]
+if '--watch' not in sys.argv:
+    print(out.decode('latin1').replace('\r', '').strip())
+    sys.exit()
+
+end = time.time() + float(sys.argv[sys.argv.index('--watch') + 1])
+shown = 0
+while time.time() < end and b'\nFAIL:' not in out:
+    text = out.decode('latin1').replace('\r', '')
+    print(text[shown:], end='', flush=True)
+    shown = len(text)
+    out += read(0.1)
+print(out.decode('latin1').replace('\r', '')[shown:])
+passes, fails = out.count(b'\nPASS'), out.count(b'\nFAIL')
+print(f'{passes} passes, {fails} failures')
+sys.exit(fails > 0 or passes == 0)

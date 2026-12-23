@@ -9,10 +9,11 @@
 //     the captured frame must match, which also proves that the UART and the
 //     screen show the same text.
 //
-// Five independent parts, so that they can run at the same time (make sim):
+// Six independent parts, so that they can run at the same time (make sim):
 //   shell   every command          clock   a step a second, no traces
 //   load    pasting and scrolling  reset   midnight, clear, reboot
 //   boot    the boot ROM: an empty machine, bad frames, a whole upload
+//   mctest  one pass of the multicore test program (test/mc.c)
 // All but boot start with the program already in RAM, as after a reset.
 // Vsoc PART [-v]: -v prints the UART text. The screenshots go to build/*.ppm.
 #include "Vsoc.h"
@@ -141,9 +142,9 @@ static void save(const char *name) {
 
 // ---- test steps ----
 static void check(bool ok, const char *what) { printf("%s %s\n", ok ? "ok  " : "FAIL", what); if (!ok) errors++; fflush(stdout); }
-static void check_text(const char *what) {        // the screen may still be catching up: a few frames
+static void check_text(const char *what) {        // the screen may still be catching up: up to 8 frames after a page of text
     int n = 0;
-    for (int i = 0; i < 5; i++) { next_frame(); draw_ref(0, 0, 0); n = diff(0, 240, 0, 80) + diff(0, 320, 80, 200); if (!n) break; }
+    for (int i = 0; i < 20; i++) { next_frame(); draw_ref(0, 0, 0); n = diff(0, 240, 0, 80) + diff(0, 320, 80, 200); if (!n) break; }
     check(n == 0, what);
 }
 static bool at_prompt() {                         // after a new line, or after clearing the screen
@@ -196,13 +197,21 @@ int main(int argc, char **argv) {
     if (n != 1024) { printf("FAIL: font: %d bytes\n", n); return 1; }
 
     std::vector<unsigned char> image;
-    if (FILE *b = fopen("build/computer.bin", "rb")) { int c; while ((c = fgetc(b)) != EOF) image.push_back(c); fclose(b); }
+    if (FILE *b = fopen(part == "mctest" ? "build/mctest.bin" : "build/computer.bin", "rb")) { int c; while ((c = fgetc(b)) != EOF) image.push_back(c); fclose(b); }
     top = new Vsoc;
     auto &ram = top->rootp->soc__DOT__u_ram__DOT__mem;
     for (int i = 0; i < 61440; i++) ram[i] = part == "boot" ? rand() : 0;
     if (part != "boot") for (size_t i = 0; i < image.size(); i++) ram[0x200 + i] = image[i];
     top->uart_rx = 1; top->rst_i = 1; top->vid_rst = 1; run(20); top->rst_i = 0; top->vid_rst = 0;
 
+    if (part == "mctest") {
+        long end = 12 * HZ;
+        while (now_ < end && !has(text, "PASS\r\n") && !has(text, "\nFAIL:")) tick();
+        size_t p = text.find("Multicore"); printf("%s", p == std::string::npos ? text.c_str() : text.substr(p).c_str());
+        bool ok = has(text, "PASS\r\n") && !has(text, "FAIL");
+        printf("%s mctest (%.1f simulated seconds)\n", ok ? "PASS" : "\nFAIL", (double)now_ / HZ);
+        return !ok;
+    }
     if (part == "boot") {
         rom_screen = true;
         while (now_ < HZ && !has(text, "UART\r\n")) tick();
@@ -298,7 +307,7 @@ int main(int argc, char **argv) {
     check(text.find("FreeRTOS V11.3.3", from) != std::string::npos, "reboot");
     check_text("reboot: a clean screen");
     check(image.size() && std::equal(image.begin(), image.end(), &ram[0x200]), "the running program left its image intact");
-    } else if (part != "boot") { printf("which part? shell, clock, load, reset or boot\n"); return 1; }
+    } else if (part != "boot") { printf("which part? shell, clock, load, reset, boot or mctest\n"); return 1; }
     printf("%s %s (%.1f simulated seconds)\n", errors ? "FAIL" : "PASS", part.c_str(), (double)now_ / HZ);
     return errors != 0;
 }

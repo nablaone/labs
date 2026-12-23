@@ -5,13 +5,13 @@
 //
 //  +--------------+
 //  | core 0       |                                 +--> RAM    $0000-$EFFF
-//  | FreeRTOS     |--+   +---------+    +--------+  +--> UART   $F000  --irq--+
+//  |              |--+   +---------+    +--------+  +--> UART   $F000  --irq--+
 //  +--------------+  +-->|         |    | inter- |--+--> GPU    $F100  --> display
-//        ^  irq          | arbiter |--->| con    |  +--> TIMER  $F200  --irq--+
+//        ^               | arbiter |--->| con    |  +--> TIMER  $F200  --irq--+
 //  +--------------+  +-->|         |    +--------+  +--> SYSCTL $F300         |
 //  | core 1       |--+   +---------+                +--> ROM    $F800-$FFFF   |
-//  | draws        |          both interrupts go to core 0 <-------------------+
-//  +--------------+
+//  |              |                                +--> INTC   $F400 <------+
+//  +--------------+          INTC --> an interrupt line to each core
 //
 // Each core has its own zero page and stack (512 bytes, inside cpu6502_wb).
 module soc (
@@ -43,6 +43,11 @@ module soc (
     wire [15:0] c0_adr, c1_adr;
     wire [7:0]  c0_dat, c1_dat;
     wire        uart_irq, tim_irq;
+    wire [1:0]  irq;
+
+    // Stopping core 1 can't cut one of its bus accesses in half: the write to the
+    // CORES register that stops it has the bus to itself.
+    wire c1_rst = rst || !core1_run;
 
     // ---- the shared bus (after the arbiter) ----
     wire        cyc, stb, we, ack, no_ack;
@@ -51,16 +56,16 @@ module soc (
     wire [7:0]  dat_m2s, dat_s2m;
 
     // ---- slaves ----
-    wire       ram_stb, rom_stb, uart_stb, gpu_stb, tim_stb, sys_stb;
-    wire [7:0] ram_dat, rom_dat, uart_dat, gpu_dat, tim_dat, sys_dat;
-    wire       ram_ack, rom_ack, uart_ack, gpu_ack, tim_ack, sys_ack;
+    wire       ram_stb, rom_stb, uart_stb, gpu_stb, tim_stb, sys_stb, int_stb;
+    wire [7:0] ram_dat, rom_dat, uart_dat, gpu_dat, tim_dat, sys_dat, int_dat;
+    wire       ram_ack, rom_ack, uart_ack, gpu_ack, tim_ack, sys_ack, int_ack;
 
-    cpu6502_wb #(.CORE_ID(8'd0)) u_core0 (.clk(clk), .rst(rst), .irq(uart_irq | tim_irq), .nmi(1'b0),
+    cpu6502_wb #(.CORE_ID(8'd0)) u_core0 (.clk(clk), .rst(rst), .irq(irq[0]), .nmi(1'b0),
         .wb_cyc_o(c0_cyc), .wb_stb_o(c0_stb), .wb_we_o(c0_we), .wb_adr_o(c0_adr),
         .wb_dat_o(c0_dat), .wb_dat_i(dat_s2m), .wb_ack_i(c0_ack),
         .sync(c0_sync), .lock(c0_lock), .local_ack(c0_local));
 
-    cpu6502_wb #(.CORE_ID(8'd1)) u_core1 (.clk(clk), .rst(rst || !core1_run), .irq(1'b0), .nmi(1'b0),
+    cpu6502_wb #(.CORE_ID(8'd1)) u_core1 (.clk(clk), .rst(c1_rst), .irq(irq[1]), .nmi(1'b0),
         .wb_cyc_o(c1_cyc), .wb_stb_o(c1_stb), .wb_we_o(c1_we), .wb_adr_o(c1_adr),
         .wb_dat_o(c1_dat), .wb_dat_i(dat_s2m), .wb_ack_i(c1_ack),
         .sync(c1_sync), .lock(c1_lock), .local_ack(c1_local));
@@ -76,10 +81,11 @@ module soc (
     wb_intercon u_bus (.clk(clk), .m_cyc(cyc), .m_stb(stb), .m_adr(adr),
         .m_dat_o(dat_s2m), .m_ack(ack),
         .ram_stb(ram_stb), .rom_stb(rom_stb), .uart_stb(uart_stb), .gpu_stb(gpu_stb),
-        .tim_stb(tim_stb), .sys_stb(sys_stb),
+        .tim_stb(tim_stb), .sys_stb(sys_stb), .int_stb(int_stb),
         .ram_dat(ram_dat), .ram_ack(ram_ack), .rom_dat(rom_dat), .rom_ack(rom_ack),
         .uart_dat(uart_dat), .uart_ack(uart_ack), .gpu_dat(gpu_dat), .gpu_ack(gpu_ack),
-        .tim_dat(tim_dat), .tim_ack(tim_ack), .sys_dat(sys_dat), .sys_ack(sys_ack));
+        .tim_dat(tim_dat), .tim_ack(tim_ack), .sys_dat(sys_dat), .sys_ack(sys_ack),
+        .int_dat(int_dat), .int_ack(int_ack));
 
     wb_ram #(.SIZE(61440)) u_ram (.clk(clk), .wb_stb_i(ram_stb), .wb_we_i(we), .wb_adr_i(adr),
         .wb_dat_i(dat_m2s), .wb_dat_o(ram_dat), .wb_ack_o(ram_ack));
@@ -101,6 +107,10 @@ module soc (
     wb_sysctl u_sys (.clk(clk), .rst(rst), .wb_stb_i(sys_stb), .wb_we_i(we), .wb_adr_i(adr[2:0]),
         .wb_dat_i(dat_m2s), .wb_dat_o(sys_dat), .wb_ack_o(sys_ack),
         .core1_run(core1_run), .leds(leds), .reset_req(reset_req));
+
+    wb_intc u_int (.clk(clk), .rst(rst), .wb_stb_i(int_stb), .wb_we_i(we), .wb_adr_i(adr[2:0]),
+        .wb_dat_i(dat_m2s), .wb_dat_o(int_dat), .wb_ack_o(int_ack),
+        .uart_irq(uart_irq), .tim_irq(tim_irq), .irq(irq));
 
     wire unused = &{1'b0, c0_sync, c0_lock, c0_local, c1_sync, c1_lock, c1_local, gnt, no_ack};
 endmodule

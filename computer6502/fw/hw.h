@@ -45,6 +45,15 @@
 #define TIM_RUN         0x01
 #define TIM_PENDING     0x80
 
+/* Interrupt controller: n = core */
+#define INT_ENABLE( n ) REG( 0xF400 + ( n ) )
+#define INT_ACTIVE( n ) REG( 0xF402 + ( n ) )
+#define INT_RING        REG( 0xF404 )       /* bit n: interrupt core n */
+#define INT_ANSWER      REG( 0xF405 )       /* bit n: core n's doorbell is answered */
+#define INT_UART        0x01
+#define INT_TIMER       0x02
+#define INT_BELL        0x04
+
 /* System control */
 #define SYS_CORES       REG( 0xF300 )
 #define SYS_LEDS        REG( 0xF301 )
