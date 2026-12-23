@@ -63,11 +63,13 @@ module soc (
     cpu6502_wb #(.CORE_ID(8'd0)) u_core0 (.clk(clk), .rst(rst), .irq(irq[0]), .nmi(1'b0),
         .wb_cyc_o(c0_cyc), .wb_stb_o(c0_stb), .wb_we_o(c0_we), .wb_adr_o(c0_adr),
         .wb_dat_o(c0_dat), .wb_dat_i(dat_s2m), .wb_ack_i(c0_ack),
+        .bus_write_i(cyc && we && ack), .bus_adr_i(adr),
         .sync(c0_sync), .lock(c0_lock), .local_ack(c0_local));
 
     cpu6502_wb #(.CORE_ID(8'd1)) u_core1 (.clk(clk), .rst(c1_rst), .irq(irq[1]), .nmi(1'b0),
         .wb_cyc_o(c1_cyc), .wb_stb_o(c1_stb), .wb_we_o(c1_we), .wb_adr_o(c1_adr),
         .wb_dat_o(c1_dat), .wb_dat_i(dat_s2m), .wb_ack_i(c1_ack),
+        .bus_write_i(cyc && we && ack), .bus_adr_i(adr),
         .sync(c1_sync), .lock(c1_lock), .local_ack(c1_local));
 
     // The arbiter's first port (video DMA in the design it comes from) is free: a

@@ -4,8 +4,9 @@
 ; it (they are recursive). Call them with interrupts masked (sei): an interrupt
 ; handler that wants a lock its own core is just taking would wait forever.
 ;
-; The one atomic step is LSR on memory: a read-modify-write that the other core
-; can't interrupt. It moves bit 0 to the carry (1 = it was free) and leaves 0.
+; The one atomic step is TAKE, this CPU's own instruction: carry = 1 if the lock
+; was free (1) and is now ours (0). If it is taken, the core sleeps off the bus
+; until the owner writes to it. On another 6502, LSR in a loop does the same job.
 
         .export _smp_init, _smp_take, _smp_give, _smp_core
         .export _smp_owner
@@ -14,6 +15,10 @@ NOBODY = $FF
 
 .macro  cid
         .byte   $02             ; A = core number
+.endmacro
+.macro  take_x addr             ; TAKE addr,x
+        .byte   $13
+        .word   addr
 .endmacro
 
         .bss
@@ -47,12 +52,9 @@ _smp_take:
         cid
         cmp     _smp_owner,x    ; mine already? Only this core can write its own number
         beq     @again          ; there, so the answer can't change under our feet.
-@try:   lsr     free,x
-        bcs     @got
-@wait:  lda     free,x          ; watch without writing until it looks free
-        beq     @wait
-        bne     @try
-@got:   cid
+@try:   take_x  free
+        bcc     @try            ; an interrupt came first (only if not masked)
+        cid
         sta     _smp_owner,x
 @again: inc     count,x
         rts

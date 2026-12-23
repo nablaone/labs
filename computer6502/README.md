@@ -109,7 +109,8 @@ ready and tested; the FreeRTOS port still runs on core 0 only.
 |---|---|
 | Who am I? | `CID` (opcode `$02`): A = core number |
 | Atomic step | memory `LSR`, `INC`, ...: the other core can't get in between |
-| Locks | `port/smp.s`: two recursive locks built on `LSR`, as FreeRTOS wants them |
+| Take a lock | `TAKE` (opcode `$03` abs, `$13` abs,X): take it, or sleep off the bus until it is released |
+| Locks | `port/smp.s`: two recursive locks built on `TAKE`, as FreeRTOS wants them |
 | Interrupt the other core | doorbells (`rtl/wb_intc.v`), about 17 us from core to core in C |
 | Sleep | `WAI` (opcode `$CB`, as on the 65C02): stops until an interrupt, off the bus |
 
@@ -118,11 +119,33 @@ fetches instructions all the time. That slows the other core to 74 % of its
 speed; with `WAI`, it keeps 100 %. With interrupts masked, `WAI` only wakes up.
 So the idle loop `sei`, look for work, `wai`, `cli` can't miss an interrupt.
 
+**TAKE** is our own instruction. A lock is a byte in shared RAM: 1 = free, 0 =
+taken. `TAKE` reads it and writes 0 in one go, as `LSR` does, with carry = 1 if
+it was free. If it was taken, the core sleeps and watches the bus. When another
+core writes to that address, it tries again by itself. That is the idea behind
+`WFE` on ARM and `MONITOR`/`MWAIT` on x86. An interrupt ends the wait with
+carry = 0, so handlers run while a core waits:
+
+```
+try:   TAKE lock
+       bcc  try         ; an interrupt came first
+       ...
+       lda  #1
+       sta  lock        ; release: wakes the other core
+```
+
+With both cores fighting for one lock, a turn (take, add 1 to a 24-bit counter,
+give) takes 11 us, against 15 us with an `LSR` loop. Locks must be in shared RAM:
+nobody else can write to `$0000-$01FF`, so nothing would wake the core.
+
 `test/mc.c` tests all this without FreeRTOS: memory, atomic instructions, locks,
 doorbells, interrupt routing, sleeping, stopping core 1, and everything at once.
 To check the test itself, bugs were planted in the hardware: no bus lock, `WAI`
 on the bus, `WAI` that needs I = 0, one answer for both doorbells, a shared zero
-page. It fails with each of them.
+page; and for `TAKE`: not atomic, no wake-up, on the bus while waiting, deaf to
+interrupts, woken by masked ones. It fails with each of them. A `TAKE` that isn't
+atomic passed at first: it needed a test where both cores reach for a free lock in
+the same few clocks.
 
 ## The FreeRTOS port
 
@@ -153,7 +176,8 @@ output. The clock test saves `build/screen.ppm`.
 On the board, 4 of 15 placements of an earlier version (firmware in ROM) crashed at boot, each in its
 own way but the same way every time, although nextpnr reported no problem. With the
 boot ROM, 4 of 4 were good. With the interrupt controller, 2 of 4 are bad (seeds
-11 and 14: one is silent, one drops every second character), so seed 12 is used.
+11 and 14: one is silent, one drops every second character), so seed 12 is used. With
+`TAKE`, 4 of 4 are good again.
 The firmware is no longer part of the bitstream, so changing it can't change the
 placement. What is known:
 

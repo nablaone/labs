@@ -53,7 +53,8 @@ module cpu6502 (
     output reg  [7:0]  data_out,
     output reg         we,          // write data_out to addr on this clock
     output reg         sync,        // this clock fetches an opcode
-    output wire        waiting,     // stopped in WAI: ignore addr, no bus access
+    output wire        waiting,     // asleep in WAI or TAKE: no bus access
+    input  wire        wake,        // asleep in TAKE: another master has just written to addr
     output wire        lock         // this access and the next belong together (read-modify-write)
 );
     // --- addressing modes ---
@@ -73,11 +74,11 @@ module cpu6502 (
                      O_CLV = 6'd35, O_CLD = 6'd36, O_SED = 6'd37, O_NOP = 6'd38, O_PHA = 6'd39,
                      O_PHP = 6'd40, O_PLA = 6'd41, O_PLP = 6'd42, O_BRANCH = 6'd43, O_JMP = 6'd44,
                      O_JSR = 6'd45, O_RTS = 6'd46, O_RTI = 6'd47, O_BRK = 6'd48,
-                     O_CID = 6'd49;   // not a 6502 instruction: added in 17-6502-dual
+                     O_CID = 6'd49, O_TAKE = 6'd50;   // not a 6502 instruction: added in 17-6502-dual
     // --- states: which clock of the instruction ---
     localparam [3:0] S_RST0 = 4'd0, S_RST1 = 4'd1, S_FETCH = 4'd2, S_T1 = 4'd3, S_T2 = 4'd4,
                      S_T3 = 4'd5,   S_T4 = 4'd6,   S_T5 = 4'd7,    S_T6 = 4'd8, S_ACC = 4'd9,
-                     S_RMW1 = 4'd10, S_RMW2 = 4'd11, S_JAM = 4'd12, S_WAI = 4'd13;
+                     S_RMW1 = 4'd10, S_RMW2 = 4'd11, S_JAM = 4'd12, S_WAI = 4'd13, S_TAKE = 4'd14;
     // --- ALU operations (as in alu6502.v) ---
     localparam [3:0] OP_ADC = 4'd0, OP_SBC = 4'd1, OP_CMP = 4'd2, OP_AND = 4'd3, OP_ORA = 4'd4,
                      OP_EOR = 4'd5, OP_ASL = 4'd6, OP_LSR = 4'd7, OP_ROL = 4'd8, OP_ROR = 4'd9;
@@ -248,6 +249,14 @@ module cpu6502 (
             // with I = 1 it only wakes up and goes on with the next instruction, so
             // SEI / check for work / WAI / CLI can't miss an interrupt in between.
             8'hCB: decode = {M_WAI,  O_NOP   };   // WAI (new)
+            // TAKE: take a lock (1 = free, 0 = taken), or sleep until it is free.
+            // It is LSR on memory: atomic, C = 1 "it was free, now it is mine". But if
+            // it was taken, the CPU goes off the bus and tries again when another
+            // master writes to that address. An interrupt ends the wait with C = 0, so
+            // the loop is   try: TAKE lock / BCC try   and handlers run in between.
+            // Only for shared memory: nobody else can write to $0000-$01FF.
+            8'h03: decode = {M_ABS,  O_TAKE  };   // TAKE abs (new)
+            8'h13: decode = {M_ABSX, O_TAKE  };   // TAKE absx (new)
             8'hF8: decode = {M_IMP,  O_SED   };   // SED imp
             8'hF9: decode = {M_ABSY, O_SBC   };   // SBC absy
             8'hFD: decode = {M_ABSX, O_SBC   };   // SBC absx
@@ -263,7 +272,7 @@ module cpu6502 (
 
     wire is_store = (op == O_STA) || (op == O_STX) || (op == O_STY);
     wire is_rmw   = (op == O_ASL) || (op == O_LSR) || (op == O_ROL) || (op == O_ROR) ||
-                    (op == O_INC) || (op == O_DEC);           // memory modes; "ASL A" is M_IMP
+                    (op == O_INC) || (op == O_DEC) || (op == O_TAKE);           // memory modes; "ASL A" is M_IMP
 
     // =========================================================================
     // Registers of the control unit
@@ -274,7 +283,7 @@ module cpu6502 (
     // operand (S_ACC), writes it back unchanged (S_RMW1) and writes the result
     // (S_RMW2). lock is high during the first two, so the bus is not given to
     // another master until the last write: the instruction is atomic.
-    assign waiting = (state == S_WAI);
+    assign waiting = (state == S_WAI) || (state == S_TAKE);
     assign lock = (state == S_ACC && is_rmw) || (state == S_RMW1);
 
     reg [7:0]  adl, adh;          // effective address being built; branch offset in adl
@@ -521,7 +530,15 @@ module cpu6502 (
                 else             exec_read = 1'b1;
             end
             S_RMW1: begin addr_sel = A_EA; we = 1'b1; dout_sel = DO_MD; next = S_RMW2; end  // old value
-            S_RMW2: begin addr_sel = A_EA; exec_rmw = 1'b1; end
+            S_RMW2: begin
+                addr_sel = A_EA; exec_rmw = 1'b1;
+                if (op == O_TAKE && !md[0]) next = S_TAKE;          // it was taken: sleep
+            end
+            S_TAKE: begin
+                addr_sel = A_EA;                                    // the address to watch
+                if (wake)              next = S_ACC;                // written: try again
+                else if (!int_request) next = S_TAKE;
+            end
 
             default: next = S_JAM;                                  // S_JAM: stop
         endcase
@@ -556,7 +573,7 @@ module cpu6502 (
             we = 1'b1;  dout_sel = DO_ALU;  alu_a_sel = R_MD;  p_sel = P_ALU;  p_mask = NZC;
             case (op)
                 O_ASL: alu_op = OP_ASL;
-                O_LSR: alu_op = OP_LSR;
+                O_LSR, O_TAKE: alu_op = OP_LSR;
                 O_ROL: alu_op = OP_ROL;
                 O_ROR: alu_op = OP_ROR;
                 O_INC: begin alu_op = OP_ADC; alu_b_one = 1'b1; alu_c_sel = C_0; p_mask = NZ; end

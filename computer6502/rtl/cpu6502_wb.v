@@ -36,6 +36,9 @@ module cpu6502_wb #(
     output wire [7:0]  wb_dat_o,
     input  wire [7:0]  wb_dat_i,
     input  wire        wb_ack_i,
+    // the shared bus, whoever has it: a finished write, for TAKE
+    input  wire        bus_write_i,
+    input  wire [15:0] bus_adr_i,
     // for the testbench
     output wire        sync,
     output wire        lock,
@@ -47,7 +50,8 @@ module cpu6502_wb #(
 
     cpu6502 u_cpu (.clk(clk), .rst(rst), .irq(irq), .nmi(nmi), .rdy(rdy), .core_id(CORE_ID),
                    .addr(addr), .data_in(data_in), .data_out(data_out),
-                   .we(we), .sync(sync), .waiting(waiting), .lock(lock));
+                   .we(we), .sync(sync), .waiting(waiting), .lock(lock),
+                   .wake(bus_write_i && bus_adr_i == addr));
 
     // ---- which side: private or shared ----
     wire is_local = (addr < 16'h0200) && !waiting;
@@ -70,7 +74,7 @@ module cpu6502_wb #(
     always @(posedge clk)
         gap <= !rst && wb_ack_i && !lock;
 
-    assign wb_cyc_o = !rst && !gap && !is_local && !waiting;    // in WAI: no access at all
+    assign wb_cyc_o = !rst && !gap && !is_local && !waiting;    // asleep: no access at all
     assign wb_stb_o = wb_cyc_o;
     assign wb_we_o  = we;
     assign wb_adr_o = addr;

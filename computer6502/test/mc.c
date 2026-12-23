@@ -24,6 +24,8 @@ void work( void );
 void hammer( void );
 void wai( void );
 void wai_masked( void );
+uint8_t take( void );
+void __fastcall__ skew( uint8_t n );
 void smp_init( void );
 uint8_t smp_core( void );
 void __fastcall__ smp_take( uint8_t lock );
@@ -33,7 +35,7 @@ void __fastcall__ smp_give( uint8_t lock );
 #define CLI()   __asm__( "cli" )
 
 enum { J_NONE, J_ID, J_PRIVATE, J_FILL, J_VERIFY, J_RACE, J_INC, J_DEC, J_INCX, J_DECX, J_LOCKED,
-       J_NEST, J_COUNT, J_PING, J_MASKED, J_TICKS, J_WAI, J_WAIMASK, J_MAIL, J_HAMMER, J_SOAK };
+       J_NEST, J_COUNT, J_PING, J_MASKED, J_TICKS, J_WAI, J_WAIMASK, J_MAIL, J_HAMMER, J_SOAK, J_TAKE, J_TAKEIRQ, J_MEET };
 
 static volatile uint8_t job, result, go, mail, seen, inside, clash, turns[ 2 ];
 
@@ -184,6 +186,38 @@ static void count_turns( uint8_t me )
     }
 }
 
+/* Both cores reach for a free lock at the same moment, a little earlier or later
+ * each time. Only one may get it. (In normal use they hardly ever meet like this:
+ * a lock that isn't atomic passes all the other tests.) */
+static void meet( uint8_t me )
+{
+    uint8_t i, next, d;
+
+    SEI();
+    for( i = 0; i != 240; i = next )
+    {
+        next = i + 1;                       /* worked out before the start signal */
+        d = me ? 20 : i % 40;
+        if( me == 0 )
+        {
+            while( seen != i ) { }          /* core 1 is ready for round i */
+            go = next;
+        }
+        else
+        {
+            seen = i;
+            while( go != next ) { }
+        }
+        skew( d );
+        while( !take() ) { }
+        inside++;
+        skew( 20 );
+        if( inside != 1 ) clash++;
+        inside--;
+        byte = 1;
+    }
+}
+
 /* Everything at once: locked counting, with doorbells to the other core going
  * back and forth and interrupts on. */
 static void soak( uint8_t me )
@@ -284,6 +318,17 @@ void display_main( void )                   /* the name crt0.s calls */
                 SEI();
                 break;
 
+            case J_TAKEIRQ:                 /* wait for a lock with interrupts on */
+                CLI();
+                /* fall through */
+            case J_TAKE:                    /* the same, masked */
+                INT_ENABLE( 1 ) = INT_BELL;
+                go = 1;
+                result = 0x80 | take();
+                SEI();
+                break;
+
+            case J_MEET:    meet( 1 ); break;
             case J_HAMMER:  hammer(); break;            /* never returns */
             case J_SOAK:    soak( 1 ); break;
         }
@@ -344,11 +389,16 @@ static void test_atomic( void )
 static void test_locks( void )
 {
     uint8_t i;
+    uint16_t t;
 
     clear_counter();
+    t = now();
     start( J_LOCKED );
     for( i = 0; i < 10; i++ ) locked( 200 );
-    check( finish() && count16() == 4000 && counter[ 2 ] == 0, "a lock: 4000 of 4000" );
+    finish();
+    t = now() - t;
+    check( count16() == 4000 && counter[ 2 ] == 0, "a lock: 4000 of 4000" );
+    print( "     " ); printu( t / 40 ); print( " us each\n" );
 
     inside = clash = 0;
     start( J_NEST );
@@ -508,6 +558,51 @@ static void test_wai( void )
     check( finish() && ok, "250 messages, no wake-up lost" );
 }
 
+static void test_take( void )
+{
+    uint16_t alone, waiting;
+    uint8_t ok;
+
+    byte = 1;
+    ok = take();
+    check( ok && byte == 0, "TAKE a free lock" );
+
+    core1_stop();
+    alone = time_work();
+    core1_start();
+    go = 0;
+    start( J_TAKE );                        /* byte is 0: taken */
+    while( !go ) { }
+    delay( 1 );
+    waiting = time_work();
+    byte = 0;                               /* a write, but not a release */
+    buf[ 0 ] = 1;
+    INT_RING = 2;                           /* masked: must not end the wait */
+    delay( 2 );
+    ok = job == J_TAKE;
+    byte = 1;
+    ok = finish() && ok && result == 0x81 && byte == 0;
+    check( ok, "TAKE sleeps until the release" );
+    check( waiting <= alone + 2, "a core waiting for a lock leaves the bus alone" );
+    INT_ANSWER = 2;
+
+    byte = 1;
+    inside = clash = go = 0;
+    seen = 255;
+    start( J_MEET );
+    meet( 0 );
+    check( finish() && !clash, "both cores TAKE at the same moment" );
+    byte = 0;
+
+    bells[ 1 ] = 0;
+    go = 0;
+    start( J_TAKEIRQ );
+    while( !go ) { }
+    delay( 1 );
+    INT_RING = 2;
+    check( finish() && result == 0x80 && bells[ 1 ] == 1 && byte == 0, "an interrupt ends the wait" );
+}
+
 static void test_stop( void )
 {
     uint8_t i, bad = 0;
@@ -566,6 +661,7 @@ int main( void )
         test_bells();
         test_routing();
         test_wai();
+        test_take();
         test_stop();
         test_soak();
         if( failures ) { print( "FAIL: " ); printu( failures ); print( " tests\n" ); }
