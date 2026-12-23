@@ -19,6 +19,7 @@ and educational stuff, each living in its own top-level directory.
 
 | Directory | What it is |
 |-----------|------------|
+| [computer6502](computer6502/) | A dual-6502 computer on a Tang Nano 20K FPGA: FreeRTOS, a UART shell, and an analog clock over HDMI. |
 | [verilog-edu](verilog-edu/) | Small Verilog examples from gates to block RAM, each with a self-checking testbench. |
 | [riscv](riscv/) | RISC-V CPU design lab in Verilog: simulate a small RV32I core, then add custom opcodes for neural inference. |
 
