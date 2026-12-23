@@ -19,8 +19,8 @@ make term     # serial terminal, 115200 baud; quit with Ctrl-A, then X
 Tools: `brew install cc65 icarus-verilog verilator yosys nextpnr-himbaechel
 openfpgaloader minicom` and `uv tool install apycula`.
 
-**Status:** all tests pass in simulation and the bitstream builds with timing to
-spare. It has not run on the board yet.
+**Status:** all tests pass in simulation, and it runs on the board with the
+placement that the Makefile selects (`SEED`). See "Bad placements" below.
 
 ## Commands
 
@@ -89,7 +89,7 @@ kernel is the unmodified V11.3.3.
 | LUT4 | 4891 | 20 736 (23 %) |
 | Flip-flops | 1161 | 15 552 (7 %) |
 | Block RAM | 40 | 46 (86 %) |
-| Fastest clock | 37.8 MHz | 25.2 MHz needed |
+| Fastest clock | 39.0 MHz | 25.2 MHz needed |
 
 ## Tests
 
@@ -98,6 +98,21 @@ runs the real firmware on the whole computer (without the PLL and the HDMI
 pins) in four parallel parts. It types commands, and compares the screen, pixel
 by pixel, with a terminal and a clock drawn independently from the UART's
 output. The clock test saves `build/screen.ppm`.
+
+## Bad placements
+
+On the board, 4 of 15 placements of this design crashed at boot, each in its
+own way but the same way every time, although nextpnr reported no problem. What
+is known:
+
+- The same netlist works with other seeds, so the Verilog and firmware are fine.
+- Not too high a clock: a bad layout prints the same garbage at 12.6 MHz.
+- Not the packer's version: apycula 0.32 and 0.36 give the same failures.
+- Not the block RAMs' contents: in two bad layouts a memory test found no error.
+- Clock skew (a hold violation) would fit, but that is not proven.
+
+`fpga/03-6502-gpu-hdmi` uses the same tools and most of the same Verilog, so it
+may be affected too.
 
 ## Next
 

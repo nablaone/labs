@@ -95,9 +95,15 @@ FS   := $(BUILD)/top.fs
 # when a core has no interrupts at all (core 1): leave that register as written.
 $(BUILD)/synth.json: $(RTL) $(BUILD)/rom.hex font/font8x8.hex
 	yosys -q -l $(BUILD)/yosys.log -p 'read_verilog $(RTL); setattr -set fsm_encoding "none" cpu6502/w:int_kind; synth_gowin -family gw2a -top top -json $@'
+# About a quarter of all placements (4 of 15) give a computer that crashes at boot, although
+# nextpnr reports no problem: the same netlist works with another seed, and a bad
+# layout fails the same way at half the clock speed. The cause is not known. So
+# the seed is fixed to one tested on the board. After a change to the hardware,
+# test again, and if it doesn't boot: make bit SEED=12 (delete build/pnr.json first).
+SEED ?= 11
 $(BUILD)/pnr.json: $(BUILD)/synth.json tangnano20k.cst
 	nextpnr-himbaechel -q -l $(BUILD)/nextpnr.log --json $< --write $@ --device GW2AR-LV18QN88C8/I7 \
-	  --vopt family=GW2A-18C --vopt cst=tangnano20k.cst --freq 27
+	  --vopt family=GW2A-18C --vopt cst=tangnano20k.cst --freq 27 --seed $(SEED)
 	@grep -E 'Max frequency|LUT4:|DFF:|BSRAM:' $(BUILD)/nextpnr.log | tail -5
 $(FS): $(BUILD)/pnr.json
 	gowin_pack -d GW2A-18C -o $@ $<
