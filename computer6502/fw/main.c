@@ -1,9 +1,9 @@
-/* The computer's firmware. FreeRTOS runs two tasks on core 0:
+/* The computer's firmware. FreeRTOS runs three tasks on two cores, wherever there
+ * is room:
  *
- *   clock  priority 3  moves the time on every second
- *   shell  priority 2  the command line on the UART
- *
- * Core 1 draws the screen (display.c) and is not part of FreeRTOS. */
+ *   clock    priority 3  moves the time on every second
+ *   shell    priority 2  the command line on the UART
+ *   display  priority 1  draws the text and the clock (started by board_init) */
 #include "FreeRTOS.h"
 #include "task.h"
 #include "board.h"

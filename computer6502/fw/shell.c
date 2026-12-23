@@ -66,6 +66,7 @@ static TaskStatus_t st[ MAX_TASKS ];        /* static: too big for the stack */
 static void cmd_tasks( const char * arg )
 {
     static const char * const state[] = { "run", "rdy", "blk", "sus", "del", "?" };
+    static const char * const run[] = { "run0", "run1" };       /* on which core */
     UBaseType_t i, n = uxTaskGetSystemState( st, MAX_TASKS, NULL );
     ( void ) arg;
 
@@ -73,7 +74,9 @@ static void cmd_tasks( const char * arg )
     for( i = 0; i < n; i++ )
     {
         con_pad( st[ i ].pcTaskName, 8 );
-        con_pad( state[ st[ i ].eCurrentState ], 5 );
+        if( st[ i ].xHandle == xTaskGetCurrentTaskHandleForCore( 0 ) )      con_pad( run[ 0 ], 5 );
+        else if( st[ i ].xHandle == xTaskGetCurrentTaskHandleForCore( 1 ) ) con_pad( run[ 1 ], 5 );
+        else con_pad( state[ st[ i ].eCurrentState ], 5 );
         con_putur( st[ i ].uxCurrentPriority, 5 );
         con_putur( st[ i ].usStackHighWaterMark, 11 );
         con_putc( '\n' );
@@ -88,7 +91,7 @@ static void cmd_top( const char * arg )
 
     total /= 100;                           /* so that dividing by it gives percent */
     if( total == 0 ) total = 1;
-    con_puts( "name     cpu%    ms\n" );
+    con_puts( "name     cpu%    ms\n" );           /* 100 % = one core */
     for( i = 0; i < n; i++ )
     {
         con_pad( st[ i ].pcTaskName, 8 );

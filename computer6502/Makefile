@@ -4,6 +4,7 @@
 #   make fw       only the firmware: build/computer.bin (first run fetches FreeRTOS)
 #   make run      send the firmware to the board over the UART and start it
 #   make mctest   the multicore test on the board, for 40 seconds (then: make run)
+#   make rtostest the same for FreeRTOS on both cores
 #   make unit     testbenches of the timer, UART and GPU
 #   make sim      the whole computer: types commands, checks UART and screen
 #   make bit      synthesize, place and route, pack: build/top.fs (about 1 minute)
@@ -17,7 +18,7 @@
 
 BUILD := build
 .DEFAULT_GOAL := test
-.PHONY: test fw run mctest unit sim bit load flash term lint clean distclean
+.PHONY: test fw run mctest rtostest unit sim bit load flash term lint clean distclean
 test: unit sim
 
 $(BUILD):
@@ -36,7 +37,7 @@ $(K)/.fetched:
 CFLAGS := -t none -Or -Ifw -Iport -I$(K)/include
 FW_C   := $(wildcard fw/*.c) port/port.c
 KERN_C := tasks.c queue.c list.c heap_4.c
-OBJS   := $(addprefix $(BUILD)/,crt0.o portasm.o $(notdir $(FW_C:.c=.o)))
+OBJS   := $(addprefix $(BUILD)/,crt0.o time.o portasm.o smp.o $(notdir $(FW_C:.c=.o)))
 KOBJS  := $(addprefix $(BUILD)/,$(KERN_C:.c=.o))
 vpath %.c fw port test $(K) $(K)/portable/MemMang
 vpath %.s fw port test
@@ -50,10 +51,10 @@ $(BUILD)/%.s: %.c $(K)/.fetched | $(BUILD)
 	 case "$<" in $(K)/*) grep -v Warning $(BUILD)/$*.err;; *) cat $(BUILD)/$*.err;; esac; exit $$rc
 $(BUILD)/%.o: $(BUILD)/%.s
 	@ca65 -t none -o $@ $<
-$(BUILD)/crt0.o $(BUILD)/portasm.o $(BUILD)/smp.o $(BUILD)/mc_asm.o: $(BUILD)/%.o: %.s | $(BUILD)
+$(addprefix $(BUILD)/,crt0.o time.o portasm.o smp.o mc_asm.o): $(BUILD)/%.o: %.s | $(BUILD)
 	@echo "ca65  $<"
 	@ca65 -t none -o $@ $<
-.SECONDARY: $(BUILD)/mc.s $(patsubst %.o,%.s,$(filter-out %crt0.o %portasm.o,$(OBJS)) $(KOBJS))
+.SECONDARY: $(BUILD)/mc.s $(BUILD)/rtos.s $(patsubst %.o,%.s,$(filter-out %crt0.o %time.o %portasm.o %smp.o,$(OBJS)) $(KOBJS))
 
 $(BUILD)/freertos.lib: $(KOBJS)
 	@rm -f $@; ar65 a $@ $(KOBJS)
@@ -72,6 +73,15 @@ $(BUILD)/mctest.linked: $(BUILD)/crt0.o $(BUILD)/mc.o $(BUILD)/mc_asm.o $(BUILD)
 $(BUILD)/mctest.bin: $(BUILD)/mctest.linked tools/image.py
 	@python3 tools/image.py $< $@
 mctest: $(BUILD)/mctest.bin
+	@test -n "$(PORT)" || { echo "no /dev/cu.usbserial-* port: is the board plugged in?"; exit 1; }
+	@python3 tools/load.py $(PORT) $< --watch 40
+
+# ---- the FreeRTOS test: the firmware with other tasks ----------------------------------
+$(BUILD)/rtostest.linked: $(BUILD)/rtos.o $(filter-out %main.o %shell.o %clock.o,$(OBJS)) $(BUILD)/freertos.lib fw/computer.cfg
+	ld65 -C fw/computer.cfg -m $(BUILD)/rtostest.map -o $@ $(filter %.o,$^) $(BUILD)/freertos.lib none.lib
+$(BUILD)/rtostest.bin: $(BUILD)/rtostest.linked tools/image.py
+	@python3 tools/image.py $< $@
+rtostest: $(BUILD)/rtostest.bin
 	@test -n "$(PORT)" || { echo "no /dev/cu.usbserial-* port: is the board plugged in?"; exit 1; }
 	@python3 tools/load.py $(PORT) $< --watch 40
 
@@ -100,9 +110,9 @@ unit: | $(BUILD)
 $(BUILD)/vsoc/Vsoc: $(SOC_RTL) sim/computer.cpp sim/lint.vlt | $(BUILD)
 	@verilator --cc --exe --build -O3 --x-assign fast -CFLAGS -O2 -Wno-fatal --top-module soc --Mdir $(BUILD)/vsoc \
 	  sim/lint.vlt $(SOC_RTL) ../../sim/computer.cpp > $(BUILD)/verilator.log 2>&1 || { cat $(BUILD)/verilator.log; exit 1; }
-# Six parts of the test at the same time, each a computer of its own.
-SIM_PARTS := shell clock load reset boot mctest
-sim: $(BUILD)/vsoc/Vsoc $(BUILD)/boot.hex $(BUILD)/computer.bin $(BUILD)/mctest.bin
+# Seven parts of the test at the same time, each a computer of its own.
+SIM_PARTS := shell clock load reset boot mctest rtostest
+sim: $(BUILD)/vsoc/Vsoc $(BUILD)/boot.hex $(BUILD)/computer.bin $(BUILD)/mctest.bin $(BUILD)/rtostest.bin
 	@for p in $(SIM_PARTS); do $(BUILD)/vsoc/Vsoc $$p > $(BUILD)/sim_$$p.log 2>&1 & done; wait; \
 	 rc=0; for p in $(SIM_PARTS); do cat $(BUILD)/sim_$$p.log; grep -q '^PASS' $(BUILD)/sim_$$p.log || rc=1; done; exit $$rc
 

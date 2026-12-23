@@ -9,10 +9,17 @@
 /* The kernel's default uses uint64_t, which cc65 doesn't have. */
 #define pdMS_TO_TICKS( ms )             ( ( TickType_t ) ( ( ( uint32_t ) ( ms ) * configTICK_RATE_HZ ) / 1000U ) )
 
+/* Two cores, one scheduler: any task runs on any core. Tasks of different
+ * priorities may run at the same time. */
+#define configNUMBER_OF_CORES           2
+#define configRUN_MULTIPLE_PRIORITIES   1
+#define configUSE_CORE_AFFINITY         0           /* cc65 can't compile it */
+#define configUSE_PASSIVE_IDLE_HOOK     1           /* idle tasks sleep: port/port.c */
+
 #define configUSE_PREEMPTION            1
 #define configUSE_TIME_SLICING          1
 #define configUSE_PORT_OPTIMISED_TASK_SELECTION 0
-#define configUSE_IDLE_HOOK             0
+#define configUSE_IDLE_HOOK             1
 #define configUSE_TICK_HOOK             0
 #define configMAX_PRIORITIES            ( 4 )
 #define configMAX_TASK_NAME_LEN         ( 8 )
@@ -37,7 +44,12 @@
 uint32_t board_time_100us( void );
 #define portGET_RUN_TIME_COUNTER_VALUE()    board_time_100us()
 
+/* In the middle of a task switch, when the kernel has got its locks. */
+void vBoardSwitch( void );
+#define traceTASK_SWITCHED_OUT()        vBoardSwitch()
+
 #define INCLUDE_vTaskDelay              1
+#define INCLUDE_vTaskDelete             1
 #define INCLUDE_xTaskDelayUntil         1
 #define INCLUDE_uxTaskGetStackHighWaterMark 1
 #define INCLUDE_xTaskGetSchedulerState  1

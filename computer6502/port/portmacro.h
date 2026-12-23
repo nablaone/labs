@@ -35,20 +35,54 @@ typedef unsigned char       UBaseType_t;
 #define portDISABLE_INTERRUPTS()    __asm__( "sei" )
 #define portENABLE_INTERRUPTS()     __asm__( "cli" )
 
-/* Critical sections nest on the hardware stack, like the AVR port: enter
- * pushes the processor status (with the old I flag) and masks IRQs; exit pulls
- * it back. Every enter must be matched by an exit in the same function, which
- * is how the kernel uses them. A task that yields inside a critical section
- * takes the pushed byte with it: it is part of its saved hardware stack. */
-#define portENTER_CRITICAL()        do { __asm__( "php" ); __asm__( "sei" ); } while( 0 )
-#define portEXIT_CRITICAL()         do { __asm__( "plp" ); } while( 0 )
+uint8_t ucPortSetMask( void );              /* sei; returns the old P */
+void __fastcall__ vPortClearMask( uint8_t p );      /* back to the old I flag */
+#define portSET_INTERRUPT_MASK()        ucPortSetMask()
+#define portCLEAR_INTERRUPT_MASK( x )   vPortClearMask( ( uint8_t ) ( x ) )
+
+/* Two cores. Masking interrupts only stops this core, so a critical section also
+ * takes two locks (port/smp.s), which the kernel does in vTaskEnterCritical. The
+ * nesting count is in zero page, so each core has its own. (It is always 0 when
+ * tasks switch, and the kernel only asks for its own core's.)
+ *   ISR lock   the kernel's lists; interrupt handlers take only this one
+ *   task lock  held while the scheduler is suspended, too; always taken first */
+uint8_t smp_core( void );
+void smp_init( void );
+void __fastcall__ smp_take( uint8_t lock );
+void __fastcall__ smp_give( uint8_t lock );
+#define portGET_CORE_ID()               ( ( BaseType_t ) smp_core() )
+#define portGET_ISR_LOCK( core )        smp_take( 0 )
+#define portRELEASE_ISR_LOCK( core )    smp_give( 0 )
+#define portGET_TASK_LOCK( core )       smp_take( 1 )
+#define portRELEASE_TASK_LOCK( core )   smp_give( 1 )
+extern uint8_t port_nesting;
+#pragma zpsym( "port_nesting" )
+#define portCRITICAL_NESTING_IN_TCB     0
+#define portGET_CRITICAL_NESTING_COUNT( core )          ( port_nesting )
+#define portSET_CRITICAL_NESTING_COUNT( core, n )       ( port_nesting = ( n ) )
+#define portINCREMENT_CRITICAL_NESTING_COUNT( core )    ( ++port_nesting )
+#define portDECREMENT_CRITICAL_NESTING_COUNT( core )    ( --port_nesting )
+void vTaskEnterCritical( void );
+void vTaskExitCritical( void );
+UBaseType_t vTaskEnterCriticalFromISR( void );
+void vTaskExitCriticalFromISR( UBaseType_t x );
+void vTaskYieldWithinAPI( void );
+#define portENTER_CRITICAL()                vTaskEnterCritical()
+#define portEXIT_CRITICAL()                 vTaskExitCritical()
+#define portENTER_CRITICAL_FROM_ISR()       vTaskEnterCriticalFromISR()
+#define portEXIT_CRITICAL_FROM_ISR( x )     vTaskExitCriticalFromISR( x )
+
+/* Make the other core switch tasks: ring its doorbell (rtl/wb_intc.v). */
+void __fastcall__ vPortYieldCore( uint8_t core );
+#define portYIELD_CORE( core )          vPortYieldCore( ( uint8_t ) ( core ) )
 
 /* Yield: save this task, pick the next one, restore it (portasm.s).
  * portYIELD_WITHIN_API is defined directly: cc65 2.18 doesn't expand the
  * kernel's default (an object-like alias of the function-like portYIELD). */
 void vPortYield( void );
+void vPortWait( void );                     /* sleep until an interrupt */
 #define portYIELD()                 vPortYield()
-#define portYIELD_WITHIN_API()      vPortYield()
+#define portYIELD_WITHIN_API()      vTaskYieldWithinAPI()
 #define portYIELD_FROM_ISR( x )     do { if( x ) vPortYield(); } while( 0 )
 #define portEND_SWITCHING_ISR( x )  portYIELD_FROM_ISR( x )
 

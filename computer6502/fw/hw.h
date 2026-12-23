@@ -20,7 +20,7 @@
 #define LSR_TEMT        0x40
 #define UART_DIVISOR    14                  /* 25.2 MHz / 16 / 14 = 112500: 2.3 % below 115200 */
 
-/* GPU: only core 1 uses it */
+/* GPU: only the display task uses it */
 #define GPU_X0L         REG( 0xF100 )
 #define GPU_WAITING     REG( 0xF100 )       /* read: commands in the FIFO */
 #define GPU_X0H         REG( 0xF101 )

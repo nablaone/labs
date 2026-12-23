@@ -1,11 +1,11 @@
-/* The computer's board support, core 0's side. */
+/* The computer's board support. Any task may call these, on any core. */
 #ifndef BOARD_H
 #define BOARD_H
 #include <stdint.h>
 #include "FreeRTOS.h"
 #include "task.h"
 
-void board_init( void );                    /* call first in main(); starts core 1 */
+void board_init( void );                    /* call first in main() */
 void board_reboot( void );
 
 /* Console output, to the UART and the screen. '\n' new line, '\b' cursor left,

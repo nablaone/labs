@@ -1,7 +1,7 @@
 # computer6502
 
-A new computer around the 6502, on a Tang Nano 20K FPGA board. It runs FreeRTOS
-with a command line on the UART. The same text appears on an HDMI monitor, with
+A new computer with two 6502 cores, on a Tang Nano 20K FPGA board. It runs
+FreeRTOS on both cores, with a command line on the UART. The same text appears on an HDMI monitor, with
 an analog clock in the top right corner.
 
 It is put together from two other projects in this repo: the dual-6502 system
@@ -14,7 +14,8 @@ make bit      # the hardware: synthesis, place and route: build/top.fs (about 1.
 make load     # the hardware into the FPGA (gone at power-off)
 make flash    # the hardware into the board's flash (there at every power-on)
 make run      # send the firmware over the UART and start it (a few seconds)
-make mctest   # the multicore test on the board for 40 seconds; then make run
+make mctest   # the multicore hardware test on the board for 40 seconds; then make run
+make rtostest # the same for FreeRTOS on both cores
 make term     # serial terminal, 115200 baud; quit with Ctrl-A, then X
 ```
 
@@ -35,8 +36,8 @@ placement that the Makefile selects (`SEED`). See "Bad placements" below.
 | `help` | list the commands |
 | `time`, `time HH:MM[:SS]` | show or set the time (starts at 00:00:00: there is no battery-backed clock) |
 | `uptime` | seconds since reset |
-| `tasks` | every task: state, priority, fewest stack bytes ever free |
-| `top` | CPU time per task (wrong after 5 days: the counter wraps) |
+| `tasks` | every task: state (`run0`, `run1`: running, on that core), priority, fewest stack bytes ever free |
+| `top` | CPU time per task, 100 % = one core (wrong after 5 days: the counter wraps) |
 | `heap` | FreeRTOS heap |
 | `mem HEXADDR` | 64 bytes of memory |
 | `led N` | switch LED2-LED5 |
@@ -47,20 +48,24 @@ To add one: write a function and put it in the `commands` table in `fw/shell.c`.
 The S1 button resets the computer. LED0 blinks while the clock runs, LED1 is lit
 while core 1 runs.
 
-## Two cores
+## The tasks
 
-| Core | Runs | Files |
+One FreeRTOS schedules both cores. Any task runs on any core, and may move at
+every switch.
+
+| Task | Priority | |
 |---|---|---|
-| 0 | FreeRTOS: `clock` (priority 3) moves the time on every second; `shell` (2) sleeps until the UART interrupt wakes it | `fw/clock.c`, `fw/shell.c`, `fw/board.c` |
-| 1 | the display, without FreeRTOS: the text terminal and the clock face | `fw/display.c` |
+| `clock` | 3 | moves the time on every second (`fw/clock.c`) |
+| `shell` | 2 | the command line; sleeps until the UART interrupt wakes it (`fw/shell.c`) |
+| `display` | 1 | draws the text and the clock face; the only one that touches the GPU (`fw/display.c`) |
+| `IDLE0`, `IDLE1` | 0 | sleep with `WAI`, so that an idle core leaves the bus to the other |
 
-Core 0 passes text through a ring buffer in shared RAM, and the time through
-four bytes (`fw/shared.h`). Each variable has one writer, so no lock is needed.
-Only core 1 touches the GPU.
+The others pass text to the display through a ring buffer, and the time through
+four bytes (`fw/shared.h`).
 
 - **The clock is on top of the text.** Text in the first 10 rows, columns 30-39,
   is hidden until it scrolls or is cleared away. It is always on the UART.
-- **Scrolling.** The GPU can't scroll, so core 1 keeps the text in RAM and
+- **Scrolling.** The GPU can't scroll, so the display keeps the text in RAM and
   redraws the characters that changed.
 
 ## Booting
@@ -86,7 +91,7 @@ at the top of `boot/boot.s`.
 | Address | |
 |---|---|
 | `$0000-$01FF` | zero page and stack: each core has its own |
-| `$0200-$EFFF` | shared RAM: the program, its variables, C stacks at the top; about 14 KB free |
+| `$0200-$EFFF` | shared RAM: the program, its variables, C stacks at the top; about 10 KB free |
 | `$F000` | UART, 16550 layout, 16-byte receive FIFO (interrupt) |
 | `$F100` | GPU: lines, points, characters, 320x200 |
 | `$F200` | timer: 100 Hz tick (interrupt), free-running 100 us counter |
@@ -102,8 +107,7 @@ clock hand), software reset, the boot ROM and the memory map.
 
 ## For two cores
 
-What an operating system on both cores needs. The hardware and the locks are
-ready and tested; the FreeRTOS port still runs on core 0 only.
+What an operating system on both cores needs from the hardware:
 
 | | |
 |---|---|
@@ -149,25 +153,60 @@ the same few clocks.
 
 ## The FreeRTOS port
 
-`port/` is the Atari port with a new interrupt entry and tick timer. A context
-switch copies the used part of the hardware stack and cc65's zero page to the
-task's own stack; `../freertos-atari/README.md` explains it in detail. The
-kernel is the unmodified V11.3.3.
+`port/` started as the one-core Atari port. A context switch copies the used part
+of the hardware stack and cc65's zero page to the task's own stack;
+`../freertos-atari/README.md` explains it in detail. That stack is in shared RAM,
+so the other core can go on with the task. The kernel is the unmodified V11.3.3 in
+its SMP configuration (`configNUMBER_OF_CORES` 2).
+
+What two cores need on top:
+
+- **Critical sections** mask interrupts *and* take the kernel's two locks
+  (`port/smp.s`).
+- **"Switch tasks!"** to the other core is a doorbell.
+- **Private to each core:** the C stack for interrupts, and in zero page the
+  nesting count of critical sections.
+- **Function pointers.** cc65 calls them through `jmpvec`, a JMP that it modifies,
+  in ordinary RAM. Two cores would jump to each other's targets. Here it is in
+  zero page and saved with the task (`fw/crt0.s`).
+- **The 100 us counter** is read in four parts, so it has a lock of its own
+  (`fw/time.s`). The kernel reads it in the middle of a task switch, where a
+  critical section isn't allowed.
+- **A crash** (failed assert, stack overflow) stops both cores, then prints.
+
+The timer and the UART interrupt core 0. A tick with a task switch masks
+interrupts there for about 2 ms, but the UART's FIFO is full after 1.4 ms. So the
+interrupt code empties the FIFO between its steps too (`rx_poll` in `fw/board.c`).
+In the simulation it never holds more than 11 of 16 characters.
+
+**What it costs.** Two cores do about 1.4 times the work of one: they share one
+bus. The kernel is compiled C on an 8-bit CPU: a task switch takes about 1 ms, and
+a notification to another task and back 7 ms. Only one core at a time can be in the
+kernel, so programs that talk a lot gain nothing: the console is slower than it was
+with FreeRTOS on core 0 only (12 commands pasted at once: 0.35 s, before 0.18 s).
+
+Core affinity (tying a task to a core) is off: cc65 can't compile that part.
+
+`test/rtos.c` tests the port: both cores at once, a task's state through switches
+and moves, critical sections, suspending the scheduler, a mutex, a queue,
+notifications, exact delays under load, creating and deleting tasks. It fails with
+each of these bugs planted in the port: no locks, no doorbell, one interrupt stack
+for both cores, `jmpvec` shared or not saved.
 
 ## Resources
 
 | | Used | Of |
 |---|---|---|
-| LUT4 | 4995 | 20 736 (24 %) |
-| Flip-flops | 1158 | 15 552 (7 %) |
+| LUT4 | 5016 | 20 736 (24 %) |
+| Flip-flops | 1175 | 15 552 (7 %) |
 | Block RAM | 41 | 46 (89 %) |
-| Fastest clock | 39.4 MHz | 25.2 MHz needed |
+| Fastest clock | 40.0 MHz | 25.2 MHz needed |
 
 ## Tests
 
 `make unit` tests the timer, the UART FIFO and the GPU's ERASE bit. `make sim`
-runs the real firmware and the multicore test on the whole computer (without the PLL and the HDMI
-pins) in six parallel parts. It types commands, and compares the screen, pixel
+runs the real firmware and the two test programs on the whole computer (without the
+PLL and the HDMI pins) in seven parallel parts. It types commands, and compares the screen, pixel
 by pixel, with a terminal and a clock drawn independently from the UART's
 output. The clock test saves `build/screen.ppm`.
 
@@ -194,4 +233,3 @@ may be affected too.
 
 - Booting from an SD card, with the same image file. The boot ROM has room for it.
 - The board's 8 MB SDRAM, through a window in the address space.
-- FreeRTOS on both cores, on top of what `make mctest` tests.

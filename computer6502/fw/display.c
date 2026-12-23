@@ -1,4 +1,4 @@
-/* Core 1: draws everything on the screen. FreeRTOS doesn't know about it.
+/* The display task: draws everything on the screen.
  *
  * Two layers on the 320x200 screen:
  *   - a 40x25 text terminal, fed by the ring in shared.h;
@@ -9,10 +9,12 @@
  * text (`text`) and what is on the screen now (`shown`), and after a scroll
  * redraws only the cells that differ. */
 #include <string.h>
+#include "FreeRTOS.h"
+#include "task.h"
 #include "hw.h"
 #include "shared.h"
 
-/* Only core 1 runs this file and nothing in it is recursive: static locals are
+/* Only one task runs this file and nothing in it is recursive: static locals are
  * safe, and on a 6502 much faster than locals on the C stack. */
 #pragma static-locals( on )
 
@@ -26,6 +28,7 @@
 volatile uint8_t scr_ring[ 256 ];
 volatile uint8_t scr_head, scr_tail;
 volatile uint8_t clk_h, clk_m, clk_s, clk_seq;
+volatile uint8_t scr_sleeps;
 
 static char text[ ROWS * COLS ], shown[ ROWS * COLS ];
 static uint8_t col, row;
@@ -226,11 +229,10 @@ static void clock_update( void )
 {
     static uint8_t seq, h, m, s;
 
-    do                                      /* read again if core 0 changed it meanwhile */
-    {
-        seq = clk_seq;
-        h = clk_h;  m = clk_m;  s = clk_s;
-    } while( seq != clk_seq );
+    taskENTER_CRITICAL();
+    seq = clk_seq;
+    h = clk_h;  m = clk_m;  s = clk_s;
+    taskEXIT_CRITICAL();
 
     gpu_idle();
     GPU_MODE = MODE_ERASE;
@@ -247,7 +249,9 @@ static void clock_update( void )
 
 /* ---------------------------------------------------------------------------------- */
 
-void display_main( void )
+static uint8_t ready;
+
+static void init( void )
 {
     GPU_MODE = MODE_OPAQUE;
     memset( text, ' ', sizeof( text ) );
@@ -264,15 +268,42 @@ void display_main( void )
     face();
     clock_update();
     set_cell( '_' );
+    ready = 1;
+}
 
+static void put_next( void )
+{
+    put( scr_ring[ scr_tail ] );
+    scr_tail++;                             /* only now is the place free */
+}
+
+void vDisplayTask( void * pv )
+{
+    ( void ) pv;
+    init();
     for( ;; )
     {
         if( clk_seq != clk_drawn ) clock_update();
-        else if( scr_tail != scr_head )
-        {
-            put( scr_ring[ scr_tail ] );
-            scr_tail++;                     /* only now is the place free */
-        }
+        else if( scr_tail != scr_head ) put_next();
         else if( dirty ) redraw();
+        else
+        {
+            scr_sleeps = 1;                 /* first say so, then look once more */
+            if( clk_seq == clk_drawn && scr_tail == scr_head )
+                ulTaskNotifyTake( pdTRUE, portMAX_DELAY );
+            scr_sleeps = 0;
+            vTaskDelay( 1 );                /* let more text come: fewer task switches */
+        }
     }
+}
+
+/* After a crash: the task has stopped, perhaps halfway through something. */
+void display_flush( void )
+{
+    if( !ready ) init();
+    gpu_idle();
+    GPU_MODE = MODE_OPAQUE;
+    while( scr_tail != scr_head ) put_next();
+    memset( shown, 0, sizeof( shown ) );    /* nothing is certain: draw it all */
+    redraw();
 }

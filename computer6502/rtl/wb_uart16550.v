@@ -62,7 +62,7 @@ module wb_uart16550 (
     reg       rx_busy, overrun;
     reg [7:0] fifo [0:15];
     reg [3:0] wptr, rptr;
-    reg [4:0] count;
+    reg [4:0] count /* verilator public_flat_rd */;
     wire      dr  = (count != 5'd0);
     wire [7:0] rbr = fifo[rptr];
     reg [3:0] rx_bits, rx_ticks;

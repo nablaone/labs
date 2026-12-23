@@ -9,11 +9,12 @@
 //     the captured frame must match, which also proves that the UART and the
 //     screen show the same text.
 //
-// Six independent parts, so that they can run at the same time (make sim):
+// Seven independent parts, so that they can run at the same time (make sim):
 //   shell   every command          clock   a step a second, no traces
 //   load    pasting and scrolling  reset   midnight, clear, reboot
 //   boot    the boot ROM: an empty machine, bad frames, a whole upload
 //   mctest  one pass of the multicore test program (test/mc.c)
+//   rtostest  the same for FreeRTOS on two cores (test/rtos.c)
 // All but boot start with the program already in RAM, as after a reset.
 // Vsoc PART [-v]: -v prints the UART text. The screenshots go to build/*.ppm.
 #include "Vsoc.h"
@@ -197,19 +198,19 @@ int main(int argc, char **argv) {
     if (n != 1024) { printf("FAIL: font: %d bytes\n", n); return 1; }
 
     std::vector<unsigned char> image;
-    if (FILE *b = fopen(part == "mctest" ? "build/mctest.bin" : "build/computer.bin", "rb")) { int c; while ((c = fgetc(b)) != EOF) image.push_back(c); fclose(b); }
+    if (FILE *b = fopen(part == "mctest" ? "build/mctest.bin" : part == "rtostest" ? "build/rtostest.bin" : "build/computer.bin", "rb")) { int c; while ((c = fgetc(b)) != EOF) image.push_back(c); fclose(b); }
     top = new Vsoc;
     auto &ram = top->rootp->soc__DOT__u_ram__DOT__mem;
     for (int i = 0; i < 61440; i++) ram[i] = part == "boot" ? rand() : 0;
     if (part != "boot") for (size_t i = 0; i < image.size(); i++) ram[0x200 + i] = image[i];
     top->uart_rx = 1; top->rst_i = 1; top->vid_rst = 1; run(20); top->rst_i = 0; top->vid_rst = 0;
 
-    if (part == "mctest") {
+    if (part == "mctest" || part == "rtostest") {
         long end = 12 * HZ;
         while (now_ < end && !has(text, "PASS\r\n") && !has(text, "\nFAIL:")) tick();
-        size_t p = text.find("Multicore"); printf("%s", p == std::string::npos ? text.c_str() : text.substr(p).c_str());
+        size_t p = text.find(part == "mctest" ? "Multicore" : "FreeRTOS test"); printf("%s", p == std::string::npos ? text.c_str() : text.substr(p).c_str());
         bool ok = has(text, "PASS\r\n") && !has(text, "FAIL");
-        printf("%s mctest (%.1f simulated seconds)\n", ok ? "PASS" : "\nFAIL", (double)now_ / HZ);
+        printf("%s %s (%.1f simulated seconds)\n", ok ? "PASS" : "\nFAIL", part.c_str(), (double)now_ / HZ);
         return !ok;
     }
     if (part == "boot") {
@@ -290,8 +291,14 @@ int main(int argc, char **argv) {
     from = text.size();
     std::string paste; for (int i = 0; i < 12; i++) { char b[32]; sprintf(b, "echo line-%02d-abcd\r", i); paste += b; }
     for (char c : paste) txq.push_back(c);
-    run(HZ * 3 / 10);
-    bool all = true; for (int i = 0; i < 12; i++) { char b[32]; sprintf(b, "\nline-%02d-abcd\r", i); all &= text.find(b, from) != std::string::npos; }
+    int fill = 0; bool all = false;
+    for (end = now_ + HZ; now_ < end && !all;) {
+        for (int i = 0; i < 1000; i++) { tick(); fill = std::max<int>(fill, top->rootp->soc__DOT__u_uart__DOT__count); }
+        all = has(text.substr(from), "\nline-11-abcd\r");
+    }
+    printf("     %.2f s; the UART's FIFO held up to %d of 16\n", 1 - (double)(end - now_) / HZ, fill);
+    check(fill <= 12, "interrupts are served in time");
+    all = true; for (int i = 0; i < 12; i++) { char b[32]; sprintf(b, "\nline-%02d-abcd\r", i); all &= text.find(b, from) != std::string::npos; }
     check(all, "12 commands pasted at full speed");
     for (int i = 0; i < 4; i++) cmd("mem 6800");
     check_text("screen = UART after a lot of scrolling");
@@ -307,7 +314,7 @@ int main(int argc, char **argv) {
     check(text.find("FreeRTOS V11.3.3", from) != std::string::npos, "reboot");
     check_text("reboot: a clean screen");
     check(image.size() && std::equal(image.begin(), image.end(), &ram[0x200]), "the running program left its image intact");
-    } else if (part != "boot") { printf("which part? shell, clock, load, reset, boot or mctest\n"); return 1; }
+    } else if (part != "boot") { printf("which part? shell, clock, load, reset, boot, mctest or rtostest\n"); return 1; }
     printf("%s %s (%.1f simulated seconds)\n", errors ? "FAIL" : "PASS", part.c_str(), (double)now_ / HZ);
     return errors != 0;
 }

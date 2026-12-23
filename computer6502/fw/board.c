@@ -7,6 +7,8 @@
 #include "board.h"
 
 static SemaphoreHandle_t con_mutex;
+static TaskHandle_t display;
+static volatile uint8_t panic;              /* die() was called: the other core stops */
 
 void board_init( void )
 {
@@ -14,9 +16,8 @@ void board_init( void )
     UART_DLL = UART_DIVISOR;
     UART_DLM = 0;
     UART_LCR = LCR_8N1;
-    INT_ENABLE( 0 ) = INT_UART | INT_TIMER;
     con_mutex = xSemaphoreCreateMutex();
-    SYS_CORES = CORES_BOTH;                 /* RAM is ready: core 1 may start */
+    xTaskCreate( vDisplayTask, "display", configMINIMAL_STACK_SIZE * 2, NULL, 1, &display );
 }
 
 void board_reboot( void )
@@ -34,6 +35,18 @@ static void uart_tx( char c )
     UART_DATA = c;
 }
 
+/* There is something to draw: wake the display task if it sleeps. (It announces
+ * that it will sleep, and then looks once more. So either it sees the news, or we
+ * see scr_sleeps.) */
+static void wake_display( void )
+{
+    if( scr_sleeps )
+    {
+        scr_sleeps = 0;
+        xTaskNotifyGive( display );
+    }
+}
+
 /* One character to both consoles. Waits while the UART or the ring is full. */
 static void raw_putc( char c )
 {
@@ -45,7 +58,11 @@ static void raw_putc( char c )
     }
     else uart_tx( c );
 
-    while( ( uint8_t ) ( scr_head + 1 ) == scr_tail ) { }
+    while( ( uint8_t ) ( scr_head + 1 ) == scr_tail )
+    {
+        if( panic ) display_flush();        /* the display task has stopped */
+        else { wake_display(); vTaskDelay( 1 ); }
+    }
     scr_ring[ scr_head ] = c;
     scr_head++;
 }
@@ -57,11 +74,10 @@ static void raw_puts( const char * s )
 
 void con_puts( const char * s )
 {
-    uint8_t locked = xTaskGetSchedulerState() == taskSCHEDULER_RUNNING;
-
-    if( locked ) xSemaphoreTake( con_mutex, portMAX_DELAY );
+    xSemaphoreTake( con_mutex, portMAX_DELAY );     /* (before the scheduler: always free) */
     raw_puts( s );
-    if( locked ) xSemaphoreGive( con_mutex );
+    wake_display();
+    xSemaphoreGive( con_mutex );
 }
 
 void con_putc( char c )
@@ -125,6 +141,7 @@ void con_pad( const char * s, uint8_t width )
 static volatile uint8_t rx_ring[ 256 ];
 static volatile uint8_t rx_head, rx_tail;
 static TaskHandle_t rx_reader;
+static volatile uint8_t rx_sleeps;          /* the reader sleeps, or is about to */
 
 void con_set_reader( TaskHandle_t t )
 {
@@ -135,43 +152,73 @@ char con_getc( void )
 {
     char c;
 
-    while( rx_tail == rx_head ) ulTaskNotifyTake( pdTRUE, portMAX_DELAY );
+    while( rx_tail == rx_head )
+    {
+        rx_sleeps = 1;                      /* first say so, then look once more */
+        if( rx_tail == rx_head ) ulTaskNotifyTake( pdTRUE, portMAX_DELAY );
+        rx_sleeps = 0;
+    }
     c = rx_ring[ rx_tail ];
     rx_tail++;
     return c;
 }
 
+/* From the UART's FIFO into the ring. The FIFO holds 16 characters, 1.4 ms at full
+ * speed, and a tick with a task switch keeps interrupts masked for longer. So the
+ * interrupt code calls this between its steps, too. Core 0 only. */
+static void rx_poll( void )
+{
+    static uint8_t c;
+
+    while( UART_LSR & LSR_DR )
+    {
+        c = UART_DATA;
+        if( ( uint8_t ) ( rx_head + 1 ) != rx_tail )        /* full: drop it */
+        {
+            rx_ring[ rx_head ] = c;
+            rx_head++;
+        }
+    }
+}
+
 /* Called by the port's interrupt entry (portasm.s) with the running task's
- * context saved. Returns nonzero if another task should run now. */
+ * context saved, on either core. Returns nonzero if another task should run now. */
 uint8_t ucBoardISR( void )
 {
-    static BaseType_t woken;
-    static uint8_t got, c;
+    static BaseType_t woken;                /* static: only core 0 gets that far */
+    static uint8_t mask;
+    uint8_t core = smp_core();
+    uint8_t why = INT_ACTIVE( core );
 
-    woken = pdFALSE;
+    if( panic ) for( ;; ) vPortWait();      /* interrupts are masked here */
+    if( why & INT_BELL ) INT_ANSWER = core + 1;     /* the other core wants us to switch */
+    if( core ) return 1;
 
-    if( UART_LSR & LSR_DR )
+    woken = ( why & INT_BELL ) != 0;
+    rx_poll();
+    if( rx_sleeps && rx_head != rx_tail )   /* a notification for each character is slow */
     {
-        got = 0;
-        do
-        {
-            c = UART_DATA;
-            if( ( uint8_t ) ( rx_head + 1 ) != rx_tail )    /* full: drop it */
-            {
-                rx_ring[ rx_head ] = c;
-                rx_head++;
-                got = 1;
-            }
-        } while( UART_LSR & LSR_DR );
-        if( got && rx_reader ) vTaskNotifyGiveFromISR( rx_reader, &woken );
+        rx_sleeps = 0;
+        vTaskNotifyGiveFromISR( rx_reader, &woken );
     }
-
-    if( TIM_CTRL & TIM_PENDING )
+    if( why & INT_TIMER )
     {
         TIM_ACK = 0;
+        mask = taskENTER_CRITICAL_FROM_ISR();
         if( xTaskIncrementTick() != pdFALSE ) woken = pdTRUE;
+        taskEXIT_CRITICAL_FROM_ISR( mask );
+        rx_poll();
     }
     return woken;
+}
+
+/* Called in the middle of every task switch (FreeRTOSConfig.h) and after it, with
+ * interrupts masked. */
+void vBoardSwitch( void )
+{
+    if( smp_core() ) return;
+    rx_poll();
+    if( rx_sleeps && rx_head != rx_tail ) INT_RING = 1;     /* ucBoardISR wakes the reader */
 }
 
 /* ---- time ------------------------------------------------------------------------- */
@@ -180,31 +227,32 @@ void board_show_time( uint8_t h, uint8_t m, uint8_t s )
 {
     taskENTER_CRITICAL();
     clk_h = h;  clk_m = m;  clk_s = s;
-    clk_seq++;                              /* last: core 1 draws it now */
+    clk_seq++;
     taskEXIT_CRITICAL();
-}
-
-uint32_t board_time_100us( void )
-{
-    static uint8_t t[ 4 ];                  /* only used with interrupts masked */
-    uint32_t v;
-
-    taskENTER_CRITICAL();                   /* reading byte 0 latches the others */
-    t[ 0 ] = TIM_COUNT( 0 );
-    t[ 1 ] = TIM_COUNT( 1 );
-    t[ 2 ] = TIM_COUNT( 2 );
-    t[ 3 ] = TIM_COUNT( 3 );
-    v = *( uint32_t * ) t;
-    taskEXIT_CRITICAL();
-    return v;
+    wake_display();
 }
 
 /* ---- when something is badly wrong: say so on both consoles and stop ----------------- */
 
+/* The other core stops in ucBoardISR. If it has interrupts masked, it is waiting for
+ * a lock that this core will never give back, or it stops as soon as it is done. */
+static void stop_everything( void )
+{
+    uint32_t t;
+
+    taskDISABLE_INTERRUPTS();
+    if( panic ) return;
+    panic = 1;
+    INT_RING = 3;
+    t = board_time_100us();
+    while( board_time_100us() - t < 50 ) { }
+}
+
 static void die( const char * what, const char * who )
 {
-    taskDISABLE_INTERRUPTS();
+    stop_everything();
     raw_puts( "\n*** " ); raw_puts( what ); raw_puts( who ); raw_puts( " ***\n" );
+    display_flush();
     for( ;; ) { }
 }
 
@@ -213,6 +261,7 @@ void vAssertCalled( const char * file, int line )
     char s[ 6 ];
     uint8_t i = 5;
 
+    stop_everything();
     s[ 5 ] = 0;
     do { s[ --i ] = '0' + ( uint8_t ) ( line % 10 ); line /= 10; } while( line && i );
     raw_puts( "\nline " ); raw_puts( s + i );

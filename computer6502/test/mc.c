@@ -238,7 +238,7 @@ static void soak( uint8_t me )
 
 /* ---- core 1 ------------------------------------------------------------------------------------ */
 
-void display_main( void )                   /* the name crt0.s calls */
+void core1_main( void )                   /* the name crt0.s calls */
 {
     uint8_t i;
 
