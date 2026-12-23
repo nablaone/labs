@@ -4,12 +4,12 @@
 // The computer: two 6502 cores on one Wishbone bus.
 //
 //  +--------------+
-//  | core 0       |                                 +--> RAM    $0000-$5FFF
-//  | FreeRTOS     |--+   +---------+    +--------+  +--> UART   $6000  --irq--+
-//  +--------------+  +-->|         |    | inter- |--+--> GPU    $6100  --> display
-//        ^  irq          | arbiter |--->| con    |  +--> TIMER  $6200  --irq--+
-//  +--------------+  +-->|         |    +--------+  +--> SYSCTL $6300         |
-//  | core 1       |--+   +---------+                +--> ROM    $6800-$FFFF   |
+//  | core 0       |                                 +--> RAM    $0000-$EFFF
+//  | FreeRTOS     |--+   +---------+    +--------+  +--> UART   $F000  --irq--+
+//  +--------------+  +-->|         |    | inter- |--+--> GPU    $F100  --> display
+//        ^  irq          | arbiter |--->| con    |  +--> TIMER  $F200  --irq--+
+//  +--------------+  +-->|         |    +--------+  +--> SYSCTL $F300         |
+//  | core 1       |--+   +---------+                +--> ROM    $F800-$FFFF   |
 //  | draws        |          both interrupts go to core 0 <-------------------+
 //  +--------------+
 //
@@ -81,10 +81,10 @@ module soc (
         .uart_dat(uart_dat), .uart_ack(uart_ack), .gpu_dat(gpu_dat), .gpu_ack(gpu_ack),
         .tim_dat(tim_dat), .tim_ack(tim_ack), .sys_dat(sys_dat), .sys_ack(sys_ack));
 
-    wb_ram #(.SIZE(24576)) u_ram (.clk(clk), .wb_stb_i(ram_stb), .wb_we_i(we), .wb_adr_i(adr),
+    wb_ram #(.SIZE(61440)) u_ram (.clk(clk), .wb_stb_i(ram_stb), .wb_we_i(we), .wb_adr_i(adr),
         .wb_dat_i(dat_m2s), .wb_dat_o(ram_dat), .wb_ack_o(ram_ack));
 
-    wb_rom u_rom (.clk(clk), .wb_stb_i(rom_stb), .wb_adr_i(adr),
+    wb_rom u_rom (.clk(clk), .wb_stb_i(rom_stb), .wb_adr_i(adr[10:0]),
         .wb_dat_o(rom_dat), .wb_ack_o(rom_ack));
 
     wb_uart16550 u_uart (.clk(clk), .rst(rst), .wb_stb_i(uart_stb), .wb_we_i(we),

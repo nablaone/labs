@@ -4,9 +4,9 @@
 // Wishbone interconnect: the shared bus (whichever core the arbiter picked)
 // to the slaves.
 //
-//   $0000-$5FFF  RAM     24 KB ($0000-$01FF never get here: private to each core)
-//   $6000-$67FF  I/O     $6000 UART, $6100 GPU, $6200 timer, $6300 system control
-//   $6800-$FFFF  ROM     38 KB in one piece, vectors at $FFFA-$FFFF
+//   $0000-$EFFF  RAM     60 KB ($0000-$01FF never get here: private to each core)
+//   $F000-$F7FF  I/O     $F000 UART, $F100 GPU, $F200 timer, $F300 system control
+//   $F800-$FFFF  ROM     2 KB boot ROM, vectors at $FFFA-$FFFF
 //   the rest of the I/O page: the default slave answers ACK with $FF.
 module wb_intercon (
     input  wire        clk,
@@ -24,13 +24,13 @@ module wb_intercon (
     input  wire [7:0]  sys_dat,  input wire sys_ack
 );
     wire req      = m_cyc & m_stb;
-    wire sel_ram  = (m_adr[15:13] < 3'd3);
-    wire sel_io   = (m_adr[15:11] == 5'b01100);
+    wire sel_ram  = (m_adr[15:12] != 4'hF);
+    wire sel_io   = (m_adr[15:11] == 5'b11110);
     wire sel_rom  = !sel_ram && !sel_io;
-    wire sel_uart = (m_adr[15:8] == 8'h60);
-    wire sel_gpu  = (m_adr[15:8] == 8'h61);
-    wire sel_tim  = (m_adr[15:8] == 8'h62);
-    wire sel_sys  = (m_adr[15:8] == 8'h63);
+    wire sel_uart = (m_adr[15:8] == 8'hF0);
+    wire sel_gpu  = (m_adr[15:8] == 8'hF1);
+    wire sel_tim  = (m_adr[15:8] == 8'hF2);
+    wire sel_sys  = (m_adr[15:8] == 8'hF3);
     wire sel_none = sel_io && (m_adr[10:8] > 3'd3);
 
     assign ram_stb  = req & sel_ram;

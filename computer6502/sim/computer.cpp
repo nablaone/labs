@@ -9,11 +9,14 @@
 //     the captured frame must match, which also proves that the UART and the
 //     screen show the same text.
 //
-// Four independent parts, so that they can run at the same time (make sim):
+// Five independent parts, so that they can run at the same time (make sim):
 //   shell   every command          clock   a step a second, no traces
 //   load    pasting and scrolling  reset   midnight, clear, reboot
+//   boot    the boot ROM: an empty machine, bad frames, a whole upload
+// All but boot start with the program already in RAM, as after a reset.
 // Vsoc PART [-v]: -v prints the UART text. The screenshots go to build/*.ppm.
 #include "Vsoc.h"
+#include "Vsoc___024root.h"
 #include "verilated.h"
 #include <cmath>
 #include <cstdio>
@@ -58,6 +61,7 @@ static void uart_step() {
         else if (rs < 10) { rsh = (rsh >> 1) | (top->uart_tx << 7); rs++; }
         else {
             rs = 0; rsh &= 0xFF; text += (char)rsh; term.put((char)rsh);
+            if (text.size() >= 10 && text.compare(text.size() - 10, 10, "Starting\r\n") == 0) term.wipe();   // the program's own screen
             if (verbose) { putchar(rsh); fflush(stdout); }
         }
     }
@@ -100,8 +104,10 @@ static void polar(int m, int r, int &x, int &y) {
     int s = (int)std::lround(A * sin(2 * M_PI * m / 60)), c = (int)std::lround(-A * cos(2 * M_PI * m / 60));
     x = 280 + (int)std::floor((s * r + 64) / 128.0); y = 40 + (int)std::floor((c * r + 64) / 128.0);
 }
+static bool rom_screen = false;                   // the boot ROM's: no clock, no cursor
 static void draw_ref(int h, int m, int s) {
     memset(ref, 0, sizeof ref);
+    if (!rom_screen) {
     int x, y, x2, y2;
     for (int i = 0; i < 60; i++) {
         polar(i, 38, x, y); polar((i + 1) % 60, 38, x2, y2); line(x, y, x2, y2);
@@ -110,8 +116,9 @@ static void draw_ref(int h, int m, int s) {
     polar(h % 12 * 5 + m / 12, 17, x, y); line(280, 40, x, y); line(281, 40, x, y); line(280, 41, x, y);
     polar(m, 26, x, y);                   line(280, 40, x, y); line(281, 40, x, y); line(280, 41, x, y);
     polar(s, 29, x, y);                   line(280, 40, x, y);
-    for (int r = 0; r < 25; r++) for (int c = 0; c < (r < 10 ? 30 : 40); c++) {
-        unsigned char ch = (r == term.r && c == term.c) ? '_' : term.cell[r][c];
+    }
+    for (int r = 0; r < 25; r++) for (int c = 0; c < (r < 10 && !rom_screen ? 30 : 40); c++) {
+        unsigned char ch = (r == term.r && c == term.c && !rom_screen) ? '_' : term.cell[r][c];
         for (int j = 0; j < 8; j++) for (int i = 0; i < 8; i++) if (font[ch * 8 + j] >> i & 1) dot(c * 8 + i, r * 8 + j);
     }
 }
@@ -158,6 +165,25 @@ static std::string cmd(const std::string &s, long timeout = HZ) {
 }
 static bool has(const std::string &s, const char *w) { return s.find(w) != std::string::npos; }
 
+// ---- a loader, written again here (tools/load.py is the real one) ----
+static unsigned crc16(const unsigned char *p, size_t n) {
+    unsigned c = 0xFFFF;
+    while (n--) { c ^= *p++ << 8; for (int i = 0; i < 8; i++) c = (c << 1 ^ (c & 0x8000 ? 0x1021 : 0)) & 0xFFFF; }
+    return c;
+}
+static std::vector<unsigned char> frame_(char type, unsigned addr, const unsigned char *d = nullptr, unsigned n = 0) {
+    std::vector<unsigned char> f = {0xA5, 0x5A, (unsigned char)type, (unsigned char)addr, (unsigned char)(addr >> 8), (unsigned char)n};
+    f.insert(f.end(), d, d + n);
+    unsigned c = crc16(f.data() + 2, f.size() - 2); f.push_back(c); f.push_back(c >> 8);
+    return f;
+}
+static int ask(const std::vector<unsigned char> &f, long timeout = HZ) {      // the answer: 6, 21, or -1
+    size_t from = text.size(); for (unsigned char c : f) txq.push_back(c);
+    long end = now_ + timeout;
+    while (now_ < end) { tick(); if (text.size() > from) return text[from]; }
+    return -1;
+}
+
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     std::string part, r; size_t from; long end;
@@ -169,10 +195,47 @@ int main(int argc, char **argv) {
     }
     if (n != 1024) { printf("FAIL: font: %d bytes\n", n); return 1; }
 
-    top = new Vsoc; top->uart_rx = 1; top->rst_i = 1; top->vid_rst = 1; run(20); top->rst_i = 0; top->vid_rst = 0;
+    std::vector<unsigned char> image;
+    if (FILE *b = fopen("build/computer.bin", "rb")) { int c; while ((c = fgetc(b)) != EOF) image.push_back(c); fclose(b); }
+    top = new Vsoc;
+    auto &ram = top->rootp->soc__DOT__u_ram__DOT__mem;
+    for (int i = 0; i < 61440; i++) ram[i] = part == "boot" ? rand() : 0;
+    if (part != "boot") for (size_t i = 0; i < image.size(); i++) ram[0x200 + i] = image[i];
+    top->uart_rx = 1; top->rst_i = 1; top->vid_rst = 1; run(20); top->rst_i = 0; top->vid_rst = 0;
 
-    while (now_ < HZ && !at_prompt()) tick();
+    if (part == "boot") {
+        rom_screen = true;
+        while (now_ < HZ && !has(text, "UART\r\n")) tick();
+        check(text == "\r\n6502 boot ROM\r\nNo program: send one on the UART\r\n", "random RAM: no program");
+        next_frame(); draw_ref(0, 0, 0); next_frame(); check(diff(0, 320, 0, 200) == 0, "the same text on a clean screen");
+        const unsigned char d[4] = {0xA5, 0x5A, 'W', 0x77};
+        auto ramis = [&](unsigned a, const unsigned char *p, int n) { for (int i = 0; i < n; i++) if (ram[a + i] != p[i]) return false; return true; };
+        check(ask(frame_('P', 0)) == 6, "ping");
+        check(ask(frame_('G', 0)) == 21, "go without a program: refused");
+        check(ask(frame_('W', 0xEFFC, d, 4)) == 6 && ramis(0xEFFC, d, 4), "write up to the last byte of RAM");
+        check(ask(frame_('W', 0xEFFD, d, 4)) == 21 && ramis(0xEFFC, d, 4), "write across the end: refused");
+        check(ask(frame_('W', 0xFFFE, d, 4)) == 21, "write around the end of memory: refused");
+        check(ask(frame_('W', 0x01FF, d, 4)) == 21, "write into the stack: refused");
+        check(ask(frame_('X', 0)) == 21, "unknown type: refused");
+        auto f = frame_('W', 0x0300, d, 4); f[7] ^= 1; check(ask(f) == 21, "one wrong bit: refused");
+        f = frame_('W', 0x0300, d, 4); f.resize(8); check(ask(f) == 21, "half a frame: refused after a while");
+        check(ask(frame_('P', 0)) == 6, "ping after all that");
+        // the real program, with one block damaged on the way first
+        bool ok = !image.empty();
+        for (size_t i = 0; i < image.size() && ok; i += 256) {
+            f = frame_('W', 0x200 + i, &image[i], std::min<size_t>(256, image.size() - i));
+            if (i == 0x1000) { auto g = f; g[50] ^= 0x10; ok &= ask(g) == 21; }
+            ok &= ask(f) == 6;
+        }
+        check(ok && ramis(0x200, image.data(), image.size()), "upload of build/computer.bin");
+        ram[0x2345] ^= 4; check(ask(frame_('G', 0)) == 21, "a flipped bit in RAM: refused"); ram[0x2345] ^= 4;
+        check(ask(frame_('G', 0)) == 6, "go"); rom_screen = false;
+        now_ = 0;
+    }
+    while (now_ < 2 * HZ && !at_prompt()) tick();
+    long t0 = now_;
     check(has(text, "FreeRTOS V11.3.3") && has(text, "\n> "), "boots to the prompt");
+    if (part != "boot") printf("     %.2f s after the reset\n", (double)now_ / HZ);
     if (errors) { printf("got: %s\n", text.c_str()); next_frame(); next_frame(); save("fail.ppm"); return 1; }
     check_text("screen = UART: boot message");
     check(clock_reads(0, 0) >= 0, "clock face starts at 00:00");
@@ -226,16 +289,16 @@ int main(int argc, char **argv) {
 
     } else if (part == "reset") {
     cmd("time 23:59:59"); run(HZ * 11 / 10); r = cmd("time"); check(has(r, "\n00:00:0"), "midnight: 23:59:59 -> 00:00:00");
-    r = cmd("uptime"); check(atoi(r.c_str() + r.find('\n') + 1) == (int)(now_ / HZ), "uptime = simulated seconds");
+    r = cmd("uptime"); check(atoi(r.c_str() + r.find('\n') + 1) == (int)((now_ - t0) / HZ), "uptime = simulated seconds");
     cmd("clear"); check_text("clear");
 
     from = text.size(); for (char c : std::string("reboot\r")) txq.push_back(c);
-    end = now_ + HZ / 2;
+    end = now_ + 2 * HZ;
     while (now_ < end && text.find("Type help\r\n> ", from) == std::string::npos) tick();
     check(text.find("FreeRTOS V11.3.3", from) != std::string::npos, "reboot");
-    term = Term(); for (char c : text.substr(text.find("reboot\r\n", from) + 8)) term.put(c);
     check_text("reboot: a clean screen");
-    } else { printf("which part? shell, clock, load or reset\n"); return 1; }
+    check(image.size() && std::equal(image.begin(), image.end(), &ram[0x200]), "the running program left its image intact");
+    } else if (part != "boot") { printf("which part? shell, clock, load, reset or boot\n"); return 1; }
     printf("%s %s (%.1f simulated seconds)\n", errors ? "FAIL" : "PASS", part.c_str(), (double)now_ / HZ);
     return errors != 0;
 }

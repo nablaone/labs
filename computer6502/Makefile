@@ -1,7 +1,8 @@
 # A 6502 computer on the Tang Nano 20K that runs FreeRTOS.
 #
 #   make          firmware, then the unit tests and the whole computer simulated
-#   make fw       only the firmware: build/rom.hex (first run fetches FreeRTOS)
+#   make fw       only the firmware: build/computer.bin (first run fetches FreeRTOS)
+#   make run      send the firmware to the board over the UART and start it
 #   make unit     testbenches of the timer, UART and GPU
 #   make sim      the whole computer: types commands, checks UART and screen
 #   make bit      synthesize, place and route, pack: build/top.fs (about 1 minute)
@@ -15,7 +16,7 @@
 
 BUILD := build
 .DEFAULT_GOAL := test
-.PHONY: test fw unit sim bit load flash term lint clean distclean
+.PHONY: test fw run unit sim bit load flash term lint clean distclean
 test: unit sim
 
 $(BUILD):
@@ -39,7 +40,7 @@ KOBJS  := $(addprefix $(BUILD)/,$(KERN_C:.c=.o))
 vpath %.c fw port $(K) $(K)/portable/MemMang
 vpath %.s fw port
 
-fw: $(BUILD)/rom.hex
+fw: $(BUILD)/computer.bin
 
 # Warnings in the kernel's own sources are hidden; errors never are.
 $(BUILD)/%.s: %.c $(K)/.fetched | $(BUILD)
@@ -55,12 +56,20 @@ $(BUILD)/crt0.o $(BUILD)/portasm.o: $(BUILD)/%.o: %.s | $(BUILD)
 
 $(BUILD)/freertos.lib: $(KOBJS)
 	@rm -f $@; ar65 a $@ $(KOBJS)
-$(BUILD)/rom.bin: $(OBJS) $(BUILD)/freertos.lib fw/computer.cfg
+$(BUILD)/linked.bin: $(OBJS) $(BUILD)/freertos.lib fw/computer.cfg
 	ld65 -C fw/computer.cfg -m $(BUILD)/fw.map -Ln $(BUILD)/fw.lbl -o $@ $(OBJS) $(BUILD)/freertos.lib none.lib
-	@awk '/^(STARTUP|ONCE|CODE|RODATA|DATA) /{r=r $$1 "=" $$4 " "} /^BSS /{b=$$4} \
-	  END{print "      ROM (hex): " r "of 97FA; BSS " b " of 5800"}' $(BUILD)/fw.map
-$(BUILD)/rom.hex: $(BUILD)/rom.bin
-	@xxd -p -c1 $< > $@
+$(BUILD)/computer.bin: $(BUILD)/linked.bin tools/image.py
+	@python3 tools/image.py $< $@
+	@awk '/^BSS /{print "      variables to $$" $$3 " of $$E9FF"}' $(BUILD)/fw.map
+run: $(BUILD)/computer.bin
+	@test -n "$(PORT)" || { echo "no /dev/cu.usbserial-* port: is the board plugged in?"; exit 1; }
+	@python3 tools/load.py $(PORT) $<
+
+# ---- the boot ROM: part of the hardware, in the bitstream ---------------------------
+$(BUILD)/boot.hex: boot/boot.s boot/boot.cfg | $(BUILD)
+	ca65 -o $(BUILD)/boot.o boot/boot.s
+	ld65 -C boot/boot.cfg -m $(BUILD)/boot.map -o $(BUILD)/boot.bin $(BUILD)/boot.o
+	@xxd -p -c1 $(BUILD)/boot.bin > $@
 -include $(wildcard $(BUILD)/*.d)
 
 # ---- hardware ------------------------------------------------------------------------
@@ -68,7 +77,7 @@ RTL     := $(wildcard rtl/*.v)
 SOC_RTL := $(filter-out rtl/top.v rtl/clocks.v rtl/hdmi_out.v rtl/tmds_encoder.v,$(RTL))
 GPU_RTL := rtl/wb_gpu.v rtl/line_engine.v rtl/char_engine.v rtl/font_rom.v rtl/vram_bank.v
 
-lint: $(BUILD)/rom.hex
+lint: $(BUILD)/boot.hex
 	verilator --lint-only -Wall sim/lint.vlt --timing --top-module top $(RTL) sim/gowin_cells.v
 
 unit: | $(BUILD)
@@ -81,9 +90,9 @@ unit: | $(BUILD)
 $(BUILD)/vsoc/Vsoc: $(SOC_RTL) sim/computer.cpp sim/lint.vlt | $(BUILD)
 	@verilator --cc --exe --build -O3 --x-assign fast -CFLAGS -O2 -Wno-fatal --top-module soc --Mdir $(BUILD)/vsoc \
 	  sim/lint.vlt $(SOC_RTL) ../../sim/computer.cpp > $(BUILD)/verilator.log 2>&1 || { cat $(BUILD)/verilator.log; exit 1; }
-# Four parts of the test at the same time, each a computer of its own.
-SIM_PARTS := shell clock load reset
-sim: $(BUILD)/vsoc/Vsoc $(BUILD)/rom.hex
+# Five parts of the test at the same time, each a computer of its own.
+SIM_PARTS := shell clock load reset boot
+sim: $(BUILD)/vsoc/Vsoc $(BUILD)/boot.hex $(BUILD)/computer.bin
 	@for p in $(SIM_PARTS); do $(BUILD)/vsoc/Vsoc $$p > $(BUILD)/sim_$$p.log 2>&1 & done; wait; \
 	 rc=0; for p in $(SIM_PARTS); do cat $(BUILD)/sim_$$p.log; grep -q '^PASS' $(BUILD)/sim_$$p.log || rc=1; done; exit $$rc
 
@@ -93,9 +102,9 @@ FS   := $(BUILD)/top.fs
 
 # yosys 0.72 crashes re-encoding the 6502's int_kind register as a state machine
 # when a core has no interrupts at all (core 1): leave that register as written.
-$(BUILD)/synth.json: $(RTL) $(BUILD)/rom.hex font/font8x8.hex
+$(BUILD)/synth.json: $(RTL) $(BUILD)/boot.hex font/font8x8.hex
 	yosys -q -l $(BUILD)/yosys.log -p 'read_verilog $(RTL); setattr -set fsm_encoding "none" cpu6502/w:int_kind; synth_gowin -family gw2a -top top -json $@'
-# About a quarter of all placements (4 of 15) give a computer that crashes at boot, although
+# In an earlier version 4 of 15 placements gave a computer that crashes at boot, although
 # nextpnr reports no problem: the same netlist works with another seed, and a bad
 # layout fails the same way at half the clock speed. The cause is not known. So
 # the seed is fixed to one tested on the board. After a change to the hardware,

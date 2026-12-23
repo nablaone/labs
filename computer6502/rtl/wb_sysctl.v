@@ -1,7 +1,7 @@
 `default_nettype none
 `timescale 1ns/1ps
 
-// System control at $6300.
+// System control at $F300.
 //
 //   0  CORES   bit 1: core 1 runs (0 = held in reset). Bit 0 always reads 1.
 //   1  LEDS    bits 0-3: LED2-LED5 on the board, 1 = lit

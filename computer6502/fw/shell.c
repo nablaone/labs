@@ -122,7 +122,7 @@ static void cmd_mem( const char * arg )
         else { con_puts( "mem HEXADDR\n" ); return; }
         a = ( a << 4 ) | c;
     }
-    if( a >= 0x6000 - 63 && a < 0x6800 )
+    if( a >= 0xF000 - 63 && a < 0xF800 )
     {
         con_puts( "I/O registers: reading has effects\n" );
         return;
@@ -187,7 +187,7 @@ static const command_t commands[] =
     { "led",    cmd_led,    "switch LED 2-5" },
     { "echo",   cmd_echo,   "print the rest" },
     { "clear",  cmd_clear,  "the screen" },
-    { "reboot", cmd_reboot, "start again" }
+    { "reboot", cmd_reboot, "restart, or load (make run)" }
 };
 #define N_COMMANDS  ( sizeof( commands ) / sizeof( commands[ 0 ] ) )
 

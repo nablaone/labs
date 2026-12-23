@@ -1,7 +1,7 @@
 `default_nettype none
 `timescale 1ns/1ps
 
-// UART with the 16550's register layout (as in a PC's COM port), at $6000.
+// UART with the 16550's register layout (as in a PC's COM port), at $F000.
 // 8N1 only. Received bytes wait in a 16-byte FIFO (always on), so a burst
 // survives while a context switch keeps interrupts masked. No transmit FIFO.
 //

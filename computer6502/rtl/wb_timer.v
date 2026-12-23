@@ -1,7 +1,7 @@
 `default_nettype none
 `timescale 1ns/1ps
 
-// Timer at $6200: the periodic interrupt behind the FreeRTOS tick, and a
+// Timer at $F200: the periodic interrupt behind the FreeRTOS tick, and a
 // free-running clock for measuring how long tasks run.
 //
 //   0-2  PERIOD  clocks per interrupt - 1 (low, middle, high byte), write only

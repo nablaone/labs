@@ -10,11 +10,16 @@ from `verilog-edu/fpga/03-6502-gpu-hdmi` and the FreeRTOS port from
 
 ```
 make          # build the firmware, then run all tests (first run fetches FreeRTOS)
-make bit      # synthesis, place and route: build/top.fs (about 1.5 minutes)
-make load     # into the FPGA (gone at power-off)
-make flash    # into the board's flash (starts at every power-on)
+make bit      # the hardware: synthesis, place and route: build/top.fs (about 1.5 minutes)
+make load     # the hardware into the FPGA (gone at power-off)
+make flash    # the hardware into the board's flash (there at every power-on)
+make run      # send the firmware over the UART and start it (a few seconds)
 make term     # serial terminal, 115200 baud; quit with Ctrl-A, then X
 ```
+
+The FPGA holds only the hardware and a boot ROM. The firmware goes into RAM, so
+**after a power-on, send it with `make run`**. Close the terminal first: two
+programs can't share the port.
 
 Tools: `brew install cc65 icarus-verilog verilator yosys nextpnr-himbaechel
 openfpgaloader minicom` and `uv tool install apycula`.
@@ -57,23 +62,41 @@ Only core 1 touches the GPU.
 - **Scrolling.** The GPU can't scroll, so core 1 keeps the text in RAM and
   redraws the characters that changed.
 
+## Booting
+
+After every reset the boot ROM (`boot/boot.s`) looks for a program in RAM:
+
+- **A valid one** (RAM survives a reset, `reboot` or S1): it starts after about
+  0.8 s, unless a loader calls first.
+- **None** (power-on), or a damaged one: it waits for a loader on the UART.
+
+A program is an image for address `$0200` with a small header: where it ends, a
+CRC-16, the start address for each core and the interrupt handler. `make fw`
+builds it as `build/computer.bin`. The image never changes while it runs (its
+variables are elsewhere), so its CRC is still right after a reset.
+
+`tools/load.py` asks the shell to reboot, then sends the image in blocks of 256
+bytes. Each has a CRC and is repeated if it arrives damaged. If the program
+hangs, press S1 when the tool says so. The format and the protocol are described
+at the top of `boot/boot.s`.
+
 ## Memory map
 
 | Address | |
 |---|---|
 | `$0000-$01FF` | zero page and stack: each core has its own |
-| `$0200-$5FFF` | shared RAM; about 11 KB free |
-| `$6000` | UART, 16550 layout, 16-byte receive FIFO (interrupt) |
-| `$6100` | GPU: lines, points, characters, 320x200 |
-| `$6200` | timer: 100 Hz tick (interrupt), free-running 100 us counter |
-| `$6300` | system control: start core 1, LEDs, reset |
-| `$6800-$FFFF` | ROM, 38 KB; about 5 KB free |
+| `$0200-$EFFF` | shared RAM: the program, its variables, C stacks at the top; about 14 KB free |
+| `$F000` | UART, 16550 layout, 16-byte receive FIFO (interrupt) |
+| `$F100` | GPU: lines, points, characters, 320x200 |
+| `$F200` | timer: 100 Hz tick (interrupt), free-running 100 us counter |
+| `$F300` | system control: start core 1, LEDs, reset |
+| `$F800-$FFFF` | boot ROM, 2 KB; 1.4 KB free |
 
 The registers are described at the top of each file in `rtl/`.
 
 New in the hardware, compared with the system it comes from: the timer, the
 UART's FIFO, the GPU's ERASE bit (a line can clear pixels, which removes an old
-clock hand), software reset, and the memory map with the ROM in one piece.
+clock hand), software reset, the boot ROM and the memory map.
 
 ## The FreeRTOS port
 
@@ -86,24 +109,26 @@ kernel is the unmodified V11.3.3.
 
 | | Used | Of |
 |---|---|---|
-| LUT4 | 4891 | 20 736 (23 %) |
-| Flip-flops | 1161 | 15 552 (7 %) |
-| Block RAM | 40 | 46 (86 %) |
-| Fastest clock | 39.0 MHz | 25.2 MHz needed |
+| LUT4 | 4995 | 20 736 (24 %) |
+| Flip-flops | 1158 | 15 552 (7 %) |
+| Block RAM | 41 | 46 (89 %) |
+| Fastest clock | 39.4 MHz | 25.2 MHz needed |
 
 ## Tests
 
 `make unit` tests the timer, the UART FIFO and the GPU's ERASE bit. `make sim`
 runs the real firmware on the whole computer (without the PLL and the HDMI
-pins) in four parallel parts. It types commands, and compares the screen, pixel
+pins) in five parallel parts. It types commands, and compares the screen, pixel
 by pixel, with a terminal and a clock drawn independently from the UART's
 output. The clock test saves `build/screen.ppm`.
 
 ## Bad placements
 
-On the board, 4 of 15 placements of this design crashed at boot, each in its
-own way but the same way every time, although nextpnr reported no problem. What
-is known:
+On the board, 4 of 15 placements of an earlier version (firmware in ROM) crashed at boot, each in its
+own way but the same way every time, although nextpnr reported no problem. With the
+boot ROM, 4 of 4 were good; that is too few to say the problem is gone. The
+firmware is no longer part of the bitstream, so changing it can't change the
+placement. What is known:
 
 - The same netlist works with other seeds, so the Verilog and firmware are fine.
 - Not too high a clock: a bad layout prints the same garbage at 12.6 MHz.
@@ -116,7 +141,7 @@ may be affected too.
 
 ## Next
 
-- An SD card. The bus arbiter has a free port for DMA. A FAT library will not
-  fit in the 5 KB of ROM that are left, so programs should then load into RAM.
+- Booting from an SD card, with the same image file. The boot ROM has room for it.
+- The board's 8 MB SDRAM, through a window in the address space.
 - FreeRTOS on both cores. Each core's zero page and stack are private, so a
   task's context must be moved by the core that ran it.

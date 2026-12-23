@@ -1,7 +1,7 @@
 `default_nettype none
 `timescale 1ns/1ps
 
-// RAM as a Wishbone B4 slave: 24 KB at $0000-$5FFF (the first
+// RAM as a Wishbone B4 slave: 60 KB at $0000-$EFFF (the first
 // 512 bytes are never used: each core has its own). Both cores use it - the RAM
 // cannot tell them apart, the arbiter takes turns.
 //
@@ -11,7 +11,7 @@
 //   ack <= stb & ~ack     one clock to answer, then drop ACK for a clock
 //   write when stb & we & ~ack, i.e. on the edge that raises ACK
 module wb_ram #(
-    parameter SIZE = 24576
+    parameter SIZE = 61440
 ) (
     input  wire        clk,
     input  wire        wb_stb_i,       // CYC & STB & "address is mine" (from the interconnect)
@@ -21,7 +21,8 @@ module wb_ram #(
     output reg  [7:0]  wb_dat_o,
     output reg         wb_ack_o
 );
-    reg [7:0] mem [0:SIZE-1];
+    // (public: the simulation puts a program here, as the boot ROM does)
+    reg [7:0] mem [0:SIZE-1] /* verilator public_flat_rw */;
 
     initial wb_ack_o = 1'b0;
 

@@ -10,7 +10,7 @@
 //                                                                                   |
 //                                              hsync, vsync, de, pixel <-- scan-out +
 //
-// Registers ($6100):
+// Registers ($F100):
 //   0  X0L     x0, low byte                     read: commands waiting (up to 255)
 //   1  X0H     x0, bit 8
 //   2  Y0      y0
