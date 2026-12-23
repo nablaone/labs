@@ -47,3 +47,13 @@ IO_LOC  "tmds_d_p[2]" 39;
 IO_PORT "tmds_d_p[2]" IO_TYPE=LVDS25 PULL_MODE=NONE;
 IO_LOC  "tmds_d_n[2]" 40;
 IO_PORT "tmds_d_n[2]" IO_TYPE=LVDS25 PULL_MODE=NONE;
+
+// The microSD slot, SPI mode.
+IO_LOC  "sd_clk" 83;
+IO_PORT "sd_clk" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;
+IO_LOC  "sd_cmd" 82;                   // card's DI (MOSI)
+IO_PORT "sd_cmd" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8;
+IO_LOC  "sd_dat0" 84;                  // card's DO (MISO); reads 1 without a card
+IO_PORT "sd_dat0" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+IO_LOC  "sd_dat3" 81;                  // card select, active LOW
+IO_PORT "sd_dat3" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8;

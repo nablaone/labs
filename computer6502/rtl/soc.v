@@ -11,6 +11,7 @@
 //  +--------------+  +-->|         |    +--------+  +--> SYSCTL $F300         |
 //  | core 1       |--+   +---------+                +--> ROM    $F800-$FFFF   |
 //  |              |                                +--> INTC   $F400 <------+
+//  |              |                                +--> SPI    $F500  --> SD card
 //  +--------------+          INTC --> an interrupt line to each core
 //
 // Each core has its own zero page and stack (512 bytes, inside cpu6502_wb).
@@ -25,6 +26,10 @@ module soc (
     output wire       vid_vsync,
     output wire       vid_de,
     output wire       vid_pixel,
+    output wire       sd_sck,          // the SD card, SPI mode
+    output wire       sd_mosi,
+    input  wire       sd_miso,
+    output wire       sd_cs_n,
     output wire       core1_run,
     output wire [3:0] leds
 );
@@ -56,9 +61,9 @@ module soc (
     wire [7:0]  dat_m2s, dat_s2m;
 
     // ---- slaves ----
-    wire       ram_stb, rom_stb, uart_stb, gpu_stb, tim_stb, sys_stb, int_stb;
-    wire [7:0] ram_dat, rom_dat, uart_dat, gpu_dat, tim_dat, sys_dat, int_dat;
-    wire       ram_ack, rom_ack, uart_ack, gpu_ack, tim_ack, sys_ack, int_ack;
+    wire       ram_stb, rom_stb, uart_stb, gpu_stb, tim_stb, sys_stb, int_stb, spi_stb;
+    wire [7:0] ram_dat, rom_dat, uart_dat, gpu_dat, tim_dat, sys_dat, int_dat, spi_dat;
+    wire       ram_ack, rom_ack, uart_ack, gpu_ack, tim_ack, sys_ack, int_ack, spi_ack;
 
     cpu6502_wb #(.CORE_ID(8'd0)) u_core0 (.clk(clk), .rst(rst), .irq(irq[0]), .nmi(1'b0),
         .wb_cyc_o(c0_cyc), .wb_stb_o(c0_stb), .wb_we_o(c0_we), .wb_adr_o(c0_adr),
@@ -83,11 +88,11 @@ module soc (
     wb_intercon u_bus (.clk(clk), .m_cyc(cyc), .m_stb(stb), .m_adr(adr),
         .m_dat_o(dat_s2m), .m_ack(ack),
         .ram_stb(ram_stb), .rom_stb(rom_stb), .uart_stb(uart_stb), .gpu_stb(gpu_stb),
-        .tim_stb(tim_stb), .sys_stb(sys_stb), .int_stb(int_stb),
+        .tim_stb(tim_stb), .sys_stb(sys_stb), .int_stb(int_stb), .spi_stb(spi_stb),
         .ram_dat(ram_dat), .ram_ack(ram_ack), .rom_dat(rom_dat), .rom_ack(rom_ack),
         .uart_dat(uart_dat), .uart_ack(uart_ack), .gpu_dat(gpu_dat), .gpu_ack(gpu_ack),
         .tim_dat(tim_dat), .tim_ack(tim_ack), .sys_dat(sys_dat), .sys_ack(sys_ack),
-        .int_dat(int_dat), .int_ack(int_ack));
+        .int_dat(int_dat), .int_ack(int_ack), .spi_dat(spi_dat), .spi_ack(spi_ack));
 
     wb_ram #(.SIZE(61440)) u_ram (.clk(clk), .wb_stb_i(ram_stb), .wb_we_i(we), .wb_adr_i(adr),
         .wb_dat_i(dat_m2s), .wb_dat_o(ram_dat), .wb_ack_o(ram_ack));
@@ -113,6 +118,10 @@ module soc (
     wb_intc u_int (.clk(clk), .rst(rst), .wb_stb_i(int_stb), .wb_we_i(we), .wb_adr_i(adr[2:0]),
         .wb_dat_i(dat_m2s), .wb_dat_o(int_dat), .wb_ack_o(int_ack),
         .uart_irq(uart_irq), .tim_irq(tim_irq), .irq(irq));
+
+    wb_spi u_spi (.clk(clk), .rst(rst), .wb_stb_i(spi_stb), .wb_we_i(we), .wb_adr_i(adr[0]),
+        .wb_dat_i(dat_m2s), .wb_dat_o(spi_dat), .wb_ack_o(spi_ack),
+        .sck(sd_sck), .mosi(sd_mosi), .miso(sd_miso), .cs_n(sd_cs_n));
 
     wire unused = &{1'b0, c0_sync, c0_lock, c0_local, c1_sync, c1_lock, c1_local, gnt, no_ack};
 endmodule

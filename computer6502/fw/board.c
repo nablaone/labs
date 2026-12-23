@@ -10,13 +10,23 @@ static SemaphoreHandle_t con_mutex;
 static TaskHandle_t display;
 static volatile uint8_t panic;              /* die() was called: the other core stops */
 
+/* boot/boot.s: ends with a 0; it begins with \r */
+#define BOOT_LOG    ( ( const char * ) 0x0100 )
+
 void board_init( void )
 {
+    const char * log;
+
     UART_LCR = LCR_DLAB | LCR_8N1;
     UART_DLL = UART_DIVISOR;
     UART_DLM = 0;
     UART_LCR = LCR_8N1;
     con_mutex = xSemaphoreCreateMutex();
+    /* The boot ROM's text is on the screen already: the display goes on below it. This is
+     * in core 0's own memory, so take it now, before tasks run on both cores. */
+    if( *BOOT_LOG == '\r' )
+        for( log = BOOT_LOG; *log; log++ )
+            if( *log != '\r' ) scr_ring[ scr_head++ ] = *log;
     xTaskCreate( vDisplayTask, "display", configMINIMAL_STACK_SIZE * 2, NULL, 1, &display );
 }
 

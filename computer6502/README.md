@@ -16,12 +16,13 @@ make flash    # the hardware into the board's flash (there at every power-on)
 make run      # send the firmware over the UART and start it (a few seconds)
 make mctest   # the multicore hardware test on the board for 40 seconds; then make run
 make rtostest # the same for FreeRTOS on both cores
+make sdcard DISK=disk4   # put the firmware on an SD card in the Mac's reader (see Booting)
 make term     # serial terminal, 115200 baud; quit with Ctrl-A, then X
 ```
 
 The FPGA holds only the hardware and a boot ROM. The firmware goes into RAM, so
-**after a power-on, send it with `make run`**. Close the terminal first: two
-programs can't share the port.
+after a power-on it comes from the SD card, or you **send it with `make run`**.
+Close the terminal first: two programs can't share the port.
 
 Tools: `brew install cc65 icarus-verilog verilator yosys nextpnr-himbaechel
 openfpgaloader minicom` and `uv tool install apycula`.
@@ -41,6 +42,7 @@ placement that the Makefile selects (`SEED`). See "Bad placements" below.
 | `heap` | FreeRTOS heap |
 | `mem HEXADDR` | 64 bytes of memory |
 | `led N` | switch LED2-LED5 |
+| `save` | write the running program to the SD card, so that it starts at power-on |
 | `echo TEXT`, `clear`, `reboot` | |
 
 To add one: write a function and put it in the `commands` table in `fw/shell.c`.
@@ -70,11 +72,18 @@ four bytes (`fw/shared.h`).
 
 ## Booting
 
-After every reset the boot ROM (`boot/boot.s`) looks for a program in RAM:
+After every reset the boot ROM (`boot/boot.s`) looks for a program:
 
-- **A valid one** (RAM survives a reset, `reboot` or S1): it starts after about
-  0.8 s, unless a loader calls first.
-- **None** (power-on), or a damaged one: it waits for a loader on the UART.
+1. **On the SD card:** it loads that, in about 0.6 s, with a dot for every 2 KB.
+2. **Still in RAM**, if there is none on the card: RAM survives a reset (`reboot` or S1).
+3. **Neither:** it waits for a loader on the UART.
+
+Before it starts a program it listens for half a second, so `make run` always gets
+in. With a program on the card, a reset goes back to that one: type `save` to keep
+what you loaded with `make run`.
+
+The boot messages stay on the screen, and the firmware goes on below them: the boot
+ROM leaves its text at `$0100`.
 
 A program is an image for address `$0200` with a small header: where it ends, a
 CRC-16, the start address for each core and the interrupt handler. `make fw`
@@ -85,6 +94,24 @@ variables are elsewhere), so its CRC is still right after a reset.
 bytes. Each has a CRC and is repeated if it arrives damaged. If the program
 hangs, press S1 when the tool says so. The format and the protocol are described
 at the top of `boot/boot.s`.
+
+### The SD card
+
+The program is in a partition of its own, type `$7F`, in the card's ordinary
+partition table (MBR). The image starts in the partition's first sector: no file
+system. The boot ROM looks for the type, so the partition can be anywhere. A FAT
+partition on the same card stays usable in other computers.
+
+- **Prepare a card** in the Mac's reader: `make sdcard DISK=disk4` says what it
+  would do, and with `WRITE=1` does it. It needs the admin password. If the card has no
+  boot partition, `tools/sdcard.py` makes one in the unused sectors before the first
+  partition. It saves the old sector 0 to a file first, and refuses disks that
+  aren't removable cards, cards with a GPT, and gaps with something in them.
+- **Update it** without taking the card out: `make run`, try the program, then type
+  `save`. It writes the program from RAM and reads it back to compare.
+
+`sd/sd.s` is the driver, for the boot ROM and the firmware: SPI mode, whole sectors,
+old cards (up to 2 GB) and newer ones.
 
 ## Memory map
 
@@ -97,7 +124,8 @@ at the top of `boot/boot.s`.
 | `$F200` | timer: 100 Hz tick (interrupt), free-running 100 us counter |
 | `$F300` | system control: start core 1, LEDs, reset |
 | `$F400` | interrupt controller: which core gets which interrupt, and doorbells between the cores |
-| `$F800-$FFFF` | boot ROM, 2 KB; 1.4 KB free |
+| `$F500` | SPI, for the SD card |
+| `$F800-$FFFF` | boot ROM, 2 KB; 0.7 KB free |
 
 The registers are described at the top of each file in `rtl/`.
 
@@ -177,7 +205,9 @@ What two cores need on top:
 The timer and the UART interrupt core 0. A tick with a task switch masks
 interrupts there for about 2 ms, but the UART's FIFO is full after 1.4 ms. So the
 interrupt code empties the FIFO between its steps too (`rx_poll` in `fw/board.c`).
-In the simulation it never holds more than 11 of 16 characters.
+In the simulation it usually holds up to 11 of 16 characters, but it depends on the
+moment: pasting at 18 different ones, the worst was 15. Nothing was lost, but the
+margin is thin.
 
 **What it costs.** Two cores do about 1.4 times the work of one: they share one
 bus. The kernel is compiled C on an 8-bit CPU: a task switch takes about 1 ms, and
@@ -197,26 +227,29 @@ for both cores, `jmpvec` shared or not saved.
 
 | | Used | Of |
 |---|---|---|
-| LUT4 | 5016 | 20 736 (24 %) |
-| Flip-flops | 1175 | 15 552 (7 %) |
+| LUT4 | 5231 | 20 736 (25 %) |
+| Flip-flops | 1206 | 15 552 (8 %) |
 | Block RAM | 41 | 46 (89 %) |
-| Fastest clock | 40.0 MHz | 25.2 MHz needed |
+| Fastest clock | 38.9 MHz | 25.2 MHz needed |
 
 ## Tests
 
-`make unit` tests the timer, the UART FIFO and the GPU's ERASE bit. `make sim`
+`make unit` tests the timer, the UART FIFO, the GPU's ERASE bit and the SPI. `make sim`
 runs the real firmware and the two test programs on the whole computer (without the
-PLL and the HDMI pins) in seven parallel parts. It types commands, and compares the screen, pixel
+PLL and the HDMI pins) in eight parallel parts. It types commands, and compares the screen, pixel
 by pixel, with a terminal and a clock drawn independently from the UART's
 output. The clock test saves `build/screen.ppm`.
+The card test boots from a simulated SD card: old and new kinds, slow, damaged, empty,
+missing.
 
 ## Bad placements
 
 On the board, 4 of 15 placements of an earlier version (firmware in ROM) crashed at boot, each in its
 own way but the same way every time, although nextpnr reported no problem. With the
 boot ROM, 4 of 4 were good. With the interrupt controller, 2 of 4 are bad (seeds
-11 and 14: one is silent, one drops every second character), so seed 12 is used. With
-`TAKE`, 4 of 4 are good again.
+11 and 14: one is silent, one drops every second character). With
+`TAKE`, 4 of 4 are good again. With the SD card's SPI, 3 of 4: seed 12 loses
+characters, so seed 13 is used.
 The firmware is no longer part of the bitstream, so changing it can't change the
 placement. What is known:
 
@@ -231,5 +264,4 @@ may be affected too.
 
 ## Next
 
-- Booting from an SD card, with the same image file. The boot ROM has room for it.
 - The board's 8 MB SDRAM, through a window in the address space.

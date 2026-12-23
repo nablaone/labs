@@ -7,6 +7,7 @@
 #include "board.h"
 #include "clock.h"
 #include "shell.h"
+#include "sd.h"
 
 #define LINE_MAX    37                      /* with the prompt, one row of the screen */
 #define MAX_TASKS   8
@@ -153,6 +154,54 @@ static void cmd_led( const char * arg )
     con_puts( SYS_LEDS & ( 1 << ( n - 2 ) ) ? "on\n" : "off\n" );
 }
 
+/* Write the running program's image to the SD card's boot partition (boot/boot.s).
+ * The image in RAM never changes, so it is still as it was loaded. */
+#define IMAGE       0x0200
+#define IMAGE_END   ( *( uint16_t * ) ( IMAGE + 4 ) )
+#define MBR_TABLE   0x1BE
+#define BOOT_TYPE   0x7F
+
+static uint8_t sector[ 512 ];
+
+static const char * save( void )            /* returns what went wrong, or NULL */
+{
+    uint8_t n = ( uint8_t ) ( ( IMAGE_END - IMAGE + 511 ) >> 9 );
+    uint8_t i, * p = sector + MBR_TABLE;
+    uint32_t first;
+
+    if( sd_init() ) return "no card";
+    sd_lba = 0;
+    if( sd_read( sector ) ) return "read error";
+    if( sector[ 510 ] != 0x55 || sector[ 511 ] != 0xAA ) return "no partition table";
+    for( i = 0; p[ 4 ] != BOOT_TYPE; p += 16 ) if( ++i == 4 ) return "no boot partition";
+    first = *( uint32_t * ) ( p + 8 );
+    if( first == 0 || *( uint32_t * ) ( p + 12 ) < n ) return "boot partition too small";
+
+    sd_lba = first;
+    for( i = 0; i < n; i++, sd_lba++ )
+        if( sd_write( ( uint8_t * ) IMAGE + ( ( uint16_t ) i << 9 ) ) ) return "write error";
+    sd_lba = first;
+    for( p = ( uint8_t * ) IMAGE; p < ( uint8_t * ) IMAGE_END; p += 512, sd_lba++ )
+    {
+        /* Behind the image, in its last sector, are variables: they change. */
+        uint16_t size = IMAGE_END - ( uint16_t ) p;
+
+        if( size > 512 ) size = 512;
+        if( sd_read( sector ) || memcmp( sector, p, size ) ) return "written, but reads back wrong";
+    }
+    return NULL;
+}
+
+static void cmd_save( const char * arg )
+{
+    const char * msg = save();
+    ( void ) arg;
+
+    if( !msg ) msg = "saved: starts at power-on";
+    con_puts( msg );
+    con_putc( '\n' );
+}
+
 static void cmd_echo( const char * arg )
 {
     con_puts( arg );
@@ -188,6 +237,7 @@ static const command_t commands[] =
     { "heap",   cmd_heap,   "FreeRTOS heap" },
     { "mem",    cmd_mem,    "64 bytes at HEXADDR" },
     { "led",    cmd_led,    "switch LED 2-5" },
+    { "save",   cmd_save,   "this program to the SD card" },
     { "echo",   cmd_echo,   "print the rest" },
     { "clear",  cmd_clear,  "the screen" },
     { "reboot", cmd_reboot, "restart, or load (make run)" }

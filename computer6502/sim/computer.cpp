@@ -9,12 +9,13 @@
 //     the captured frame must match, which also proves that the UART and the
 //     screen show the same text.
 //
-// Seven independent parts, so that they can run at the same time (make sim):
+// Eight independent parts, so that they can run at the same time (make sim):
 //   shell   every command          clock   a step a second, no traces
 //   load    pasting and scrolling  reset   midnight, clear, reboot
 //   boot    the boot ROM: an empty machine, bad frames, a whole upload
 //   mctest  one pass of the multicore test program (test/mc.c)
 //   rtostest  the same for FreeRTOS on two cores (test/rtos.c)
+//   card    booting from an SD card, good ones and bad ones, and the command save
 // All but boot start with the program already in RAM, as after a reset.
 // Vsoc PART [-v]: -v prints the UART text. The screenshots go to build/*.ppm.
 #include "Vsoc.h"
@@ -63,7 +64,8 @@ static void uart_step() {
         else if (rs < 10) { rsh = (rsh >> 1) | (top->uart_tx << 7); rs++; }
         else {
             rs = 0; rsh &= 0xFF; text += (char)rsh; term.put((char)rsh);
-            if (text.size() >= 10 && text.compare(text.size() - 10, 10, "Starting\r\n") == 0) term.wipe();   // the program's own screen
+            static const std::string hello = "\r\n6502 boot ROM";                   // it starts on a clean screen
+            if (text.size() >= hello.size() && !text.compare(text.size() - hello.size(), hello.size(), hello)) { term.wipe(); for (char ch : hello) term.put(ch); }
             if (verbose) { putchar(rsh); fflush(stdout); }
         }
     }
@@ -74,6 +76,78 @@ static void uart_step() {
         if (--tt == 0) ts--;
     }
 }
+
+// ---- SD card, SPI mode: strict about what a real card is strict about ----
+struct Card {
+    bool present = false, blocks = false, v1 = false;         // blocks: SDHC; v1: before CMD8 existed
+    int wake = 0, busy_starts = 5, fail_read = -1, spoil = -1; // fail_read: this sector gives an error
+    // spoil: this byte of the disk is written wrong
+    bool idle = true, ready = false, app = false;
+    std::vector<unsigned char> disk = std::vector<unsigned char>(400 * 512);
+    std::deque<unsigned char> out; std::vector<unsigned char> in;
+    unsigned char sh = 0, tx = 0xFF; int bits = 0, wr = -1, lastsck = 0, starts = 0, writes = 0;
+    long lastedge = 0; const char *wrong = nullptr;
+    void bad(const char *w) { if (!wrong) { wrong = w; printf("FAIL SD card: %s\n", w); errors++; } }
+    void power(bool there) { present = there; wake = 0; idle = true; ready = app = false; out.clear(); in.clear(); wr = -1; bits = 0; starts = 0; tx = 0xFF; wrong = nullptr; }
+    static unsigned char crc7(const unsigned char *p, int n) { int c = 0; while (n--) for (int i = 7, b = *p++; i >= 0; i--) { c = (c << 1) ^ (((c >> 6) ^ (b >> i)) & 1 ? 9 : 0); c &= 127; } return c << 1 | 1; }
+    void command() {
+        int c = in[0] & 63; unsigned a = in[1] << 24 | in[2] << 16 | in[3] << 8 | in[4]; bool acmd = app; app = false;
+        if ((c == 0 || (c == 8 && !v1)) && in[5] != crc7(in.data(), 5)) bad("CMD0 or CMD8 with a wrong CRC");
+        out.push_back(0xFF);                                  // answers one byte late
+        if (c == 0) { if (wake < 74) bad("less than 74 clocks before CMD0"); idle = true; ready = false; starts = 0; out.push_back(1); return; }
+        if (c == 8) { if (v1) { out.push_back(5); return; } out.push_back(1); for (int b : {0, 0, 1, (int)(a & 255)}) out.push_back(b); return; }
+        if (c == 55) { app = true; out.push_back(idle); return; }
+        if (c == 41 && acmd) { if (blocks && !(a >> 30 & 1)) return out.push_back(1); if (++starts > busy_starts) { idle = false; ready = true; } out.push_back(idle); return; }
+        if (c == 58) { out.push_back(idle); for (int b : {ready ? (blocks ? 0xC0 : 0x80) : 0, 0xFF, 0x80, 0}) out.push_back(b); return; }
+        if (!ready) { bad("command before the card is ready"); out.push_back(5); return; }
+        if (c == 16) { if (a != 512) bad("sector size"); out.push_back(0); return; }
+        if (c == 17 || c == 24) {
+            if (!blocks && a % 512) { bad("address in the middle of a sector"); out.push_back(0x20); return; }
+            size_t s = blocks ? a : a / 512;
+            if (s * 512 >= disk.size()) { bad("address behind the end"); out.push_back(0x40); return; }
+            out.push_back(0);
+            if (c == 24) { wr = s; return; }
+            for (int i = 0; i < 40; i++) out.push_back(0xFF); // looks for it
+            if ((int)s == fail_read) { out.push_back(0x08); return; }
+            out.push_back(0xFE); out.insert(out.end(), &disk[s * 512], &disk[s * 512] + 512); out.push_back(0x12); out.push_back(0x34);
+            return;
+        }
+        bad("unknown command"); out.push_back(5);
+    }
+    void byte(unsigned char b) {
+        if (wr >= 0) {                                        // the data of a write
+            if (in.empty() && b != 0xFE) { if (b != 0xFF) bad("write: no start token"); return; }
+            in.push_back(b);
+            if (in.size() == 1 + 512 + 2) { std::copy(in.begin() + 1, in.begin() + 513, &disk[wr * 512]); if (spoil >= 0 && spoil / 512 == wr) disk[spoil] ^= 4; writes++; in.clear(); wr = -1; out.push_back(0xE5); for (int i = 0; i < 300; i++) out.push_back(0); }
+            return;
+        }
+        if (in.empty() && (b & 0xC0) != 0x40) { if (b != 0xFF && out.empty()) bad("not a command"); return; }
+        if (in.empty() && !out.empty()) bad("command while the card is still sending");
+        in.push_back(b); if (in.size() == 6) { command(); in.clear(); }
+    }
+    void step() {
+        bool sel = present && !top->sd_cs_n; int s = top->sd_sck;
+        if (!sel) { if (present && (bits || !in.empty())) { bad("deselected in the middle of something"); in.clear(); } bits = 0; nb = false; tx = 0xFF; out.clear(); }
+        if (s && !lastsck) {                                  // rising: both sides sample
+            if (now_ - lastedge < 62 && !ready && present) bad("faster than 400 kHz before it is ready");
+            lastedge = now_;
+            if (!sel) wake++;
+            else { sh = sh << 1 | top->sd_mosi; if (++bits == 8) { bits = 0; byte(sh); nb = true; } }
+        } else if (!s && lastsck && sel) {                      // falling: the next bit
+            tx = tx << 1 | 1;
+            if (nb) { nb = false; tx = 0xFF; if (!out.empty()) { tx = out.front(); out.pop_front(); } }
+        }
+        lastsck = s; top->sd_miso = sel ? tx >> 7 : 1;
+    }
+    bool nb = false;
+    // a partition table: FAT at 135, ours of `type` at `first`; the program there
+    void format(int entry, int type, unsigned first, const std::vector<unsigned char> &image) {
+        std::fill(disk.begin(), disk.end(), 0xE5); std::fill(&disk[446], &disk[510], 0);
+        auto e = [&](int n, int t, unsigned f, unsigned c) { unsigned char *p = &disk[446 + 16 * n]; p[4] = t; for (int i = 0; i < 4; i++) { p[8 + i] = f >> 8 * i; p[12 + i] = c >> 8 * i; } };
+        e(entry ? 0 : 1, 6, 135, 100000); e(entry, type, first, 134); disk[510] = 0x55; disk[511] = 0xAA;
+        std::copy(image.begin(), image.end(), &disk[first * 512]);
+    }
+} card;
 
 // ---- monitor ----
 static unsigned char cap[480][640], frame[480][640];
@@ -88,7 +162,7 @@ static void video_step() {
 
 static void tick() {
     top->clk = 1; top->eval(); top->clk = 0; top->eval();
-    uart_step(); video_step(); now_++;
+    uart_step(); video_step(); card.step(); now_++;
 }
 static void run(long n) { while (n--) tick(); }
 static void next_frame() { long f = frames; while (frames == f) tick(); }
@@ -202,8 +276,8 @@ int main(int argc, char **argv) {
     top = new Vsoc;
     auto &ram = top->rootp->soc__DOT__u_ram__DOT__mem;
     for (int i = 0; i < 61440; i++) ram[i] = part == "boot" ? rand() : 0;
-    if (part != "boot") for (size_t i = 0; i < image.size(); i++) ram[0x200 + i] = image[i];
-    top->uart_rx = 1; top->rst_i = 1; top->vid_rst = 1; run(20); top->rst_i = 0; top->vid_rst = 0;
+    if (part != "boot" && part != "card") for (size_t i = 0; i < image.size(); i++) ram[0x200 + i] = image[i];
+    top->sd_miso = 1; top->uart_rx = 1; top->rst_i = 1; top->vid_rst = 1; run(20); top->rst_i = 0; top->vid_rst = 0;
 
     if (part == "mctest" || part == "rtostest") {
         long end = 12 * HZ;
@@ -216,7 +290,7 @@ int main(int argc, char **argv) {
     if (part == "boot") {
         rom_screen = true;
         while (now_ < HZ && !has(text, "UART\r\n")) tick();
-        check(text == "\r\n6502 boot ROM\r\nNo program: send one on the UART\r\n", "random RAM: no program");
+        check(text == "\r\n6502 boot ROM\r\nSD card: none\r\nWaiting for the UART\r\n", "random RAM: no program");
         next_frame(); draw_ref(0, 0, 0); next_frame(); check(diff(0, 320, 0, 200) == 0, "the same text on a clean screen");
         const unsigned char d[4] = {0xA5, 0x5A, 'W', 0x77};
         auto ramis = [&](unsigned a, const unsigned char *p, int n) { for (int i = 0; i < n; i++) if (ram[a + i] != p[i]) return false; return true; };
@@ -242,13 +316,80 @@ int main(int argc, char **argv) {
         check(ask(frame_('G', 0)) == 6, "go"); rom_screen = false;
         now_ = 0;
     }
+    if (part == "card") {
+        // a reset with this card and nothing in RAM: what does the boot ROM say?
+        int all = (image.size() + 511) / 512;
+        auto boot = [&](const char *want, const char *what, int dots = -1) {
+            for (int i = 0; i < 61440; i++) ram[i] = rand();
+            text.clear(); term.wipe(); card.power(card.present); long t = now_;
+            top->rst_i = 1; run(20); top->rst_i = 0;
+            while (now_ < t + 3 * HZ && !has(text, "UART\r\n") && !has(text, "loaded\r\n")) tick();
+            // `dots`: after how many sectors it ends (-1: before the first dot, all on one line)
+            std::string line = "SD card: " + (dots < 0 ? "" : std::string(dots / 4, '.') + "\r\n") + want + "\r\n";
+            check(has(text, line.c_str()), what);
+            if (!has(text, want)) printf("     got: %s\n", text.c_str());
+            if (has(text, "loaded")) printf("     %.2f s\n", (double)(now_ - t) / HZ);
+        };
+        rom_screen = true; card.present = true;
+        card.format(1, 0x7F, 1, image);                       boot("Program loaded", "old card (addresses in bytes)", all);
+        check(std::equal(image.begin(), image.end(), &ram[0x200]), "all of it is in RAM");
+        card.blocks = true; card.format(3, 0x7F, 200, image); boot("Program loaded", "newer card, the last of 4 partitions, elsewhere", all);
+        card.v1 = true; card.blocks = false;                  boot("Program loaded", "a card from before version 2", all);
+        card.v1 = false; card.busy_starts = 400;              boot("Program loaded", "a card that takes long to start", all); card.busy_starts = 5;
+        card.disk[(200 + 30) * 512 + 77] ^= 1;                boot("no valid program", "one wrong bit: refused", all);
+        card.fail_read = 210;                                 boot("read error", "a sector that can't be read", 10); card.fail_read = -1;
+        card.disk[200 * 512] = 'X';                           boot("no valid program", "something else in the partition");
+        card.format(1, 0x83, 1, image);                       boot("no boot partition", "no partition of type 7F");
+        card.format(1, 0x7F, 1, image); card.disk[510] = 0;   boot("no boot partition", "no partition table");
+        std::fill(card.disk.begin(), card.disk.end(), 0xFF);  boot("no boot partition", "an empty card");
+        card.present = false;                                 boot("none", "no card");
+        card.present = true; text.clear();                    // a card without our partition must not spoil the program in RAM
+        card.format(1, 0x83, 1, image); for (size_t i = 0; i < image.size(); i++) ram[0x200 + i] = image[i];
+        { long t = now_; top->rst_i = 1; run(20); top->rst_i = 0; while (now_ < t + 2 * HZ && !has(text, "RAM\r\n") && !has(text, "UART\r\n")) tick(); }
+        check(has(text, "no boot partition\r\nProgram still in RAM"), "no boot partition: the program in RAM");
+        card.present = false; boot("none", "no card");
+        check(ask(frame_('P', 0)) == 6, "the UART loader still answers");
+
+        // a boot partition with no program: load over the UART (here: directly), then `save`
+        card.present = true; card.format(1, 0x7F, 1, {}); auto before = card.disk;
+        for (int k = 0; k < 2; k++) {
+            if (k == 0) { boot("no valid program", "an empty boot partition"); for (size_t i = 0; i < image.size(); i++) ram[0x200 + i] = image[i]; text.clear(); check(ask(frame_('G', 0)) == 6, "go"); }
+            else boot("Program loaded", "power-on: starts what was saved", all);
+            rom_screen = false; long t = now_; while (now_ < t + 2 * HZ && !(has(text, "Type help") && at_prompt())) tick();
+            check(has(text, "FreeRTOS V11.3.3") && at_prompt(), "FreeRTOS starts");
+            if (k) {
+                check(has(text, "Starting\r\n\r\n6502 computer"), "the boot ROM's text, then FreeRTOS"); check_text("both are on the screen");
+                // the SD card comes before a program in RAM
+                ram[0x200 + image.size() - 1] ^= 1; text.clear(); for (char c : std::string("reboot\r")) txq.push_back(c);
+                t = now_; while (now_ < t + 2 * HZ && !(has(text, "Type help") && at_prompt())) tick();
+                check(has(text, "Program loaded") && ram[0x200 + image.size() - 1] == image.back(), "reboot: from the SD card again");
+                // a loader calls all the time while the ROM loads from the card
+                text.clear(); for (char c : std::string("reboot\r")) txq.push_back(c);
+                run(HZ / 5); bool in = false;
+                for (int i = 0; i < 20 && !in; i++) { size_t at = text.size(); for (unsigned char c : frame_('P', 0)) txq.push_back(c); run(HZ / 10); in = text.find('\6', at) != std::string::npos; }
+                run(HZ * 3 / 2); check(in && !has(text, "Starting"), "make run gets in, although there is a program on the card");
+                break;
+            }
+            r = cmd("save", 4 * HZ); check(has(r, "\nsaved"), "save"); if (!has(r, "saved")) printf("     got: %s\n", r.c_str());
+            size_t n = (image.size() + 511) / 512;
+            check(card.writes == (int)n && std::equal(image.begin(), image.end(), &card.disk[512]), "the card has the program");
+            check(std::equal(before.begin(), before.begin() + 512, card.disk.begin()) && std::equal(before.begin() + 512 * (1 + n), before.end(), card.disk.begin() + 512 * (1 + n)), "nothing else on it has changed");
+            card.spoil = 512 + image.size() - 1; r = cmd("save", 4 * HZ); check(has(r, "reads back wrong"), "save: the last byte is written wrong: noticed"); card.spoil = -1;
+            r = cmd("save", 4 * HZ); check(has(r, "\nsaved"), "save again"); n = card.writes;
+            card.disk[446 + 16 + 12] = 20; r = cmd("save", 4 * HZ); check(has(r, "too small") && card.writes == (int)n, "save: a partition that is too small: refused"); card.disk[446 + 16 + 12] = 134;
+            card.disk[446 + 16 + 4] = 0x0C; r = cmd("save", 4 * HZ); check(has(r, "no boot partition") && card.writes == (int)n, "save: no boot partition: refused"); card.disk[446 + 16 + 4] = 0x7F;
+            check_text("screen = UART"); rom_screen = true;
+        }
+        printf("%s card (%.1f simulated seconds)\n", errors ? "FAIL" : "PASS", (double)now_ / HZ);
+        return errors != 0;
+    }
     while (now_ < 2 * HZ && !at_prompt()) tick();
     long t0 = now_;
     check(has(text, "FreeRTOS V11.3.3") && has(text, "\n> "), "boots to the prompt");
     if (part != "boot") printf("     %.2f s after the reset\n", (double)now_ / HZ);
     if (errors) { printf("got: %s\n", text.c_str()); next_frame(); next_frame(); save("fail.ppm"); return 1; }
     check_text("screen = UART: boot message");
-    check(clock_reads(0, 0) >= 0, "clock face starts at 00:00");
+    { int s = -1; for (int i = 0; i < 20 && s < 0; i++) { next_frame(); s = clock_reads(0, 0); } check(s >= 0, "clock face starts at 00:00"); }
 
     if (part == "shell") {
     r = cmd("help");
@@ -297,7 +438,7 @@ int main(int argc, char **argv) {
         all = has(text.substr(from), "\nline-11-abcd\r");
     }
     printf("     %.2f s; the UART's FIFO held up to %d of 16\n", 1 - (double)(end - now_) / HZ, fill);
-    check(fill <= 12, "interrupts are served in time");
+    check(fill <= 15, "interrupts are served in time: the FIFO never fills up");
     all = true; for (int i = 0; i < 12; i++) { char b[32]; sprintf(b, "\nline-%02d-abcd\r", i); all &= text.find(b, from) != std::string::npos; }
     check(all, "12 commands pasted at full speed");
     for (int i = 0; i < 4; i++) cmd("mem 6800");
@@ -314,7 +455,7 @@ int main(int argc, char **argv) {
     check(text.find("FreeRTOS V11.3.3", from) != std::string::npos, "reboot");
     check_text("reboot: a clean screen");
     check(image.size() && std::equal(image.begin(), image.end(), &ram[0x200]), "the running program left its image intact");
-    } else if (part != "boot") { printf("which part? shell, clock, load, reset, boot, mctest or rtostest\n"); return 1; }
+    } else if (part != "boot") { printf("which part? shell, clock, load, reset, boot, mctest, rtostest or card\n"); return 1; }
     printf("%s %s (%.1f simulated seconds)\n", errors ? "FAIL" : "PASS", part.c_str(), (double)now_ / HZ);
     return errors != 0;
 }

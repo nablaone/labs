@@ -1,8 +1,14 @@
 ; The boot ROM ($F800-$FFFF). After every reset core 0 comes here:
 ;
-;   - a valid program image in RAM (it survives a reset): start it, unless a
-;     loader calls on the UART within half a second;
-;   - none (power-on): wait for a loader on the UART.
+;   1. a program on the SD card: load it;
+;   2. none there, but one still in RAM (it survives a reset): take that;
+;   3. neither: wait for a loader on the UART.
+;
+; Before starting a program it listens on the UART for half a second, so a loader
+; always gets in.
+;
+; THE TEXT ON THE SCREEN stays there: the program finds it at $0100, ending with a 0
+; byte, and can go on below it.
 ;
 ; PROGRAM IMAGE, loaded at $0200 (made by tools/image.py):
 ;   $0200  "C65", 1      magic
@@ -12,6 +18,9 @@
 ;   $020A  start of core 1
 ;   $020C  interrupt handler
 ; The image must not change itself, or it can't be started again after a reset.
+;
+; ON THE SD CARD: a partition of type $7F in the ordinary partition table (sector 0,
+; MBR). The image is in its first sectors.
 ;
 ; UART PROTOCOL, 115200 baud (tools/load.py). The loader sends frames:
 ;   $A5 $5A  type  addr(2)  len  [data]  crc(2)      low bytes first
@@ -42,6 +51,15 @@ IMG_CORE0 = IMAGE+8
 IMG_CORE1 = IMAGE+10
 IMG_IRQ   = IMAGE+12
 
+MBR       = $EE00               ; sector 0 goes to the end of RAM: a program in RAM survives
+LOG       = $0100               ; the text so far, at most 127 characters
+MBR_TABLE = MBR+$1BE            ; 4 entries of 16 bytes: type at 4, first sector at 8
+MBR_SIGN  = MBR+$1FE            ; $55 $AA
+BOOT_TYPE = $7F
+
+        .import _sd_init, _sd_read, _sd_lba
+        .exportzp ptr1, tmp1, tmp2
+
 ACK = $06
 NAK = $15
 WINDOW = 4                      ; getc timeouts (about 0.1 s each) before starting
@@ -57,6 +75,11 @@ wait:   .res 2                  ; getc's timeout counter
 left:   .res 1                  ; timeouts until the image starts; 0 = never
 ypos:   .res 1                  ; screen row, pixels
 str:    .res 2
+logged: .res 1                  ; characters in LOG
+secs:   .res 1                  ; sectors read: a dot after every 4th, 2 KB
+ptr1:   .res 2                  ; sd.s works with these
+tmp1:   .res 1
+tmp2:   .res 1
 
 .macro  print   s
         lda     #<s
@@ -82,11 +105,16 @@ core0:  lda     #$83            ; 8N1, divisor 14: 112500 baud
         lda     #$03
         sta     UART_LCR
         jsr     clear
-        print   hello
         lda     #0
+        sta     logged
         sta     left
+        print   hello
+        jsr     card
+        bcc     ready
         jsr     check
         bcs     nothing
+        print   inram
+ready:
         lda     #WINDOW
         sta     left
         bne     frame           ; always
@@ -189,8 +217,98 @@ go:     jsr     check
 start:  print   starting
         jmp     (IMG_CORE0)
 
+; ---- load the image from the SD card. C = 0: there is a valid one now ---------------------
+card:   print   sdcard
+        jsr     _sd_init
+        bne     @nocard
+        ldx     #3              ; A = 0
+:       sta     _sd_lba,x
+        dex
+        bpl     :-
+        lda     #<MBR
+        ldx     #>MBR
+        jsr     _sd_read
+        bne     @error
+        lda     MBR_SIGN
+        cmp     #$55
+        bne     @nopart
+        lda     MBR_SIGN+1
+        cmp     #$AA
+        bne     @nopart
+        ldx     #0
+@entry: lda     MBR_TABLE+4,x
+        cmp     #BOOT_TYPE
+        beq     @found
+        txa
+        clc
+        adc     #16
+        tax
+        cmp     #64
+        bne     @entry
+@nopart: print  nopart
+        sec
+        rts
+@nocard: print  nocard
+        sec
+        rts
+@error: print   sderror
+        sec
+        rts
+
+@found: ldy     #0
+:       lda     MBR_TABLE+8,x
+        sta     _sd_lba,y
+        inx
+        iny
+        cpy     #4
+        bne     :-
+        lda     #<IMAGE         ; the first sector says how long the image is
+        ldx     #>IMAGE
+        jsr     _sd_read
+        bne     @error
+        jsr     header
+        bcs     @bad
+        lda     #1
+        sta     secs
+@more:  lda     ptr1            ; ptr1 >= end?
+        cmp     IMG_END
+        lda     ptr1+1
+        sbc     IMG_END+1
+        bcs     @all
+        ldx     #0
+:       inc     _sd_lba,x
+        bne     :+
+        inx
+        cpx     #4
+        bne     :-
+:       lda     ptr1            ; sd_read leaves it behind the last sector
+        ldx     ptr1+1
+        jsr     _sd_read
+        bne     @late
+        inc     secs
+        lda     secs
+        and     #3
+        bne     @more
+        print   dot
+        jmp     @more
+@late:  print   crlf            ; the dots have a line of their own
+        jmp     @error
+@all:   print   crlf
+        jsr     check
+        bcs     @bad
+        print   loaded
+        clc
+        rts
+@bad:   print   badprog
+        sec
+        rts
+
 ; ---- is there a valid image? C = 0: yes ------------------------------------------------
-check:  ldx     #3
+check:  jsr     header
+        bcc     sum
+        rts
+
+header: ldx     #3              ; only the first bytes: the name and a possible length
 @magic: lda     IMAGE,x
         cmp     magic,x
         bne     @no
@@ -205,11 +323,16 @@ check:  ldx     #3
         bcc     @no
 :       lda     IMG_END+1
         cmp     #$F0
-        bcc     @sum
+        bcc     @yes
         bne     @no
         lda     IMG_END
         bne     @no
-@sum:   lda     #$FF
+@yes:   clc
+        rts
+@no:    sec
+        rts
+
+sum:    lda     #$FF
         sta     crc
         sta     crc+1
         lda     #<IMG_BODY
@@ -309,7 +432,15 @@ puts:   sta     str
         beq     @done
         iny
         jsr     uputc
-        cmp     #10
+        ldx     logged
+        bmi     :+
+        sta     LOG,x
+        inc     logged
+        pha
+        lda     #0
+        sta     LOG+1,x
+        pla
+:       cmp     #10
         beq     @line
         cmp     #13
         beq     @next
@@ -358,7 +489,16 @@ nmi:    rti                     ; not connected
 
 magic:    .byte "C65", 1
 hello:    .byte 13, 10, "6502 boot ROM", 13, 10, 0
-none:     .byte "No program: send one on the UART", 13, 10, 0
+none:     .byte "Waiting for the UART", 13, 10, 0
+sdcard:   .byte "SD card: ", 0
+nocard:   .byte "none", 13, 10, 0
+nopart:   .byte "no boot partition", 13, 10, 0
+sderror:  .byte "read error", 13, 10, 0
+badprog:  .byte "no valid program", 13, 10, 0
+loaded:   .byte "Program loaded"           ; and:
+crlf:     .byte 13, 10, 0
+dot:      .byte ".", 0
+inram:    .byte "Program still in RAM", 13, 10, 0
 starting: .byte "Starting", 13, 10, 0
 
         .segment "VECTORS"

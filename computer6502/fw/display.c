@@ -251,30 +251,39 @@ static void clock_update( void )
 
 static uint8_t ready;
 
+static void put_next( void )
+{
+    put( scr_ring[ scr_tail ] );
+    scr_tail++;                             /* only now is the place free */
+}
+
 static void init( void )
 {
+    uint8_t r, c;
+    char * s;
+
     GPU_MODE = MODE_OPAQUE;
     memset( text, ' ', sizeof( text ) );
-    memset( shown, ' ', sizeof( shown ) );
-    /* Clear the whole screen: it still shows the old picture after a reset. */
-    for( row = 0; row < ROWS; row++ )
+    /* The boot ROM's text is on the screen, and first in the ring (board_init). Take in
+     * what is there without drawing, then draw all 1000 cells once: the text that is
+     * already there doesn't change, and anything else on the screen goes away. */
+    dirty = 1;
+    while( scr_tail != scr_head ) put_next();
+    memcpy( shown, text, sizeof( shown ) );
+    s = shown;
+    for( r = 0; r < ROWS; r++ )
     {
         gpu_room();
-        at( row, 0 );
-        for( col = 0; col < COLS; col++ ) GPU_CHAR = ' ';
+        at( r, 0 );
+        for( c = 0; c < COLS; c++ ) GPU_CHAR = r < CLK_ROWS && c >= CLK_COL ? ' ' : *s++;
+        if( r < CLK_ROWS ) s += COLS - CLK_COL;
     }
-    row = col = 0;
+    dirty = 0;
     gpu_idle();
     face();
     clock_update();
     set_cell( '_' );
     ready = 1;
-}
-
-static void put_next( void )
-{
-    put( scr_ring[ scr_tail ] );
-    scr_tail++;                             /* only now is the place free */
 }
 
 void vDisplayTask( void * pv )

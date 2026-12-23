@@ -12,6 +12,10 @@ module top (
     input  wire       uart_rx,
     output wire       uart_tx,
     output wire [5:0] led,
+    output wire       sd_clk,          // the microSD slot, SPI mode
+    output wire       sd_cmd,          // data to the card
+    input  wire       sd_dat0,         // data from the card
+    output wire       sd_dat3,         // LOW: selected
     output wire       tmds_clk_p,
     output wire       tmds_clk_n,
     output wire [2:0] tmds_d_p,
@@ -41,6 +45,7 @@ module top (
     soc u_soc (.clk(pclk), .rst_i(por_rst | s1_sync[1]), .vid_rst(por_rst),
                .uart_tx(uart_tx), .uart_rx(uart_rx),
                .vid_hsync(hsync), .vid_vsync(vsync), .vid_de(de), .vid_pixel(pixel),
+               .sd_sck(sd_clk), .sd_mosi(sd_cmd), .sd_miso(sd_dat0), .sd_cs_n(sd_dat3),
                .core1_run(core1_run), .leds(leds));
 
     hdmi_out u_hdmi (.clk(pclk), .clk_x5(clk_x5), .rst(por_rst),
