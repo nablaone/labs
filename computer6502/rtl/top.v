@@ -16,6 +16,13 @@ module top (
     output wire       sd_cmd,          // data to the card
     input  wire       sd_dat0,         // data from the card
     output wire       sd_dat3,         // LOW: selected
+    // the SDRAM: inside the FPGA's package, no pins on the board
+    output wire        O_sdram_clk, O_sdram_cke, O_sdram_cs_n,
+    output wire        O_sdram_ras_n, O_sdram_cas_n, O_sdram_wen_n,
+    output wire [3:0]  O_sdram_dqm,
+    output wire [10:0] O_sdram_addr,
+    output wire [1:0]  O_sdram_ba,
+    inout  wire [31:0] IO_sdram_dq,
     output wire       tmds_clk_p,
     output wire       tmds_clk_n,
     output wire [2:0] tmds_d_p,
@@ -46,6 +53,10 @@ module top (
                .uart_tx(uart_tx), .uart_rx(uart_rx),
                .vid_hsync(hsync), .vid_vsync(vsync), .vid_de(de), .vid_pixel(pixel),
                .sd_sck(sd_clk), .sd_mosi(sd_cmd), .sd_miso(sd_dat0), .sd_cs_n(sd_dat3),
+               .dram_cke(O_sdram_cke), .dram_cs_n(O_sdram_cs_n), .dram_ras_n(O_sdram_ras_n),
+               .dram_cas_n(O_sdram_cas_n), .dram_we_n(O_sdram_wen_n), .dram_ba(O_sdram_ba),
+               .dram_a(O_sdram_addr), .dram_dqm(O_sdram_dqm),
+               .dram_dq_o(dq_o), .dram_dq_oe(dq_oe), .dram_dq_i(dq_i),
                .core1_run(core1_run), .leds(leds));
 
     hdmi_out u_hdmi (.clk(pclk), .clk_x5(clk_x5), .rst(por_rst),
@@ -53,7 +64,19 @@ module top (
                      .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n),
                      .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n));
 
-    wire unused = &{1'b0, locked};     // it holds the clock divider, inside clocks.v
+    // The SDRAM's clock: ours, inverted, made by the output cell itself, so that it doesn't
+    // depend on the placement. Low in the first half of each period, high in the second.
+    wire [31:0] dq_o, dq_i;
+    wire        dq_oe, q1_unused;
+    ODDR u_dram_clk (.CLK(pclk), .D0(1'b0), .D1(1'b1), .TX(1'b0), .Q0(O_sdram_clk), .Q1(q1_unused));
+    genvar k;
+    generate
+        for (k = 0; k < 32; k = k + 1) begin : dq
+            IOBUF u_io (.IO(IO_sdram_dq[k]), .I(dq_o[k]), .O(dq_i[k]), .OEN(!dq_oe));
+        end
+    endgenerate
+
+    wire unused = &{1'b0, locked, q1_unused};     // it holds the clock divider, inside clocks.v
 
     assign led = ~{leds, core1_run, blink[24]};                // the LEDs light on a low pin
 endmodule

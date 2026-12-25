@@ -149,6 +149,54 @@ struct Card {
     }
 } card;
 
+// ---- the SDRAM: refuses what the real one doesn't promise to do ----
+struct Dram {
+    std::vector<unsigned char> mem = std::vector<unsigned char>(8 << 20);
+    const double NS = 1e9 / HZ;
+    int open[4] = {-1, -1, -1, -1}; long act[4] = {-99, -99, -99, -99}, closed[4] = {-99, -99, -99, -99};
+    long t = 0, ref = -99, refs = 0, window = 0; bool all_closed = false, mode = false;
+    int next_row = 0; std::vector<long> fresh = std::vector<long>(2048, 0);
+    unsigned out = 0, later = 0; bool have = false, have_later = false; int faults = 0;
+    void bad(const char *w) { if (faults++ < 5) printf("FAIL SDRAM: %s (clock %ld)\n", w, t); errors++; }
+    double since(long x) { return (t - x) * NS; }
+    void step() {                                             // the chip's rising edge: our falling one
+        t++;
+        have = have_later; out = later; have_later = false;
+        for (int b = 0; b < 4; b++) if (open[b] == -2 && t >= closed[b]) open[b] = -1;   // auto-precharge has begun
+        int cmd = top->dram_ras_n << 2 | top->dram_cas_n << 1 | top->dram_we_n, b = top->dram_ba, a = top->dram_a;
+        if (top->dram_cs_n || !top->dram_cke) cmd = 7;
+        if (cmd != 7 && !mode && t < 200e3 / NS) bad("command in the first 200 us");
+        if (cmd != 7 && since(ref) < 60) bad("command during a refresh");
+        size_t base = (size_t)b << 21 | (size_t)(open[b] & 2047) << 10 | (a & 255) << 2;
+        switch (cmd) {
+        case 3:                                               // ACTIVE
+            if (!mode) bad("ACTIVE before the mode is set");
+            if (open[b] != -1) bad("ACTIVE: the bank is open"); if (since(closed[b]) < 18) bad("ACTIVE too soon after closing"); if (since(act[b]) < 60) bad("ACTIVE too soon after ACTIVE");
+            if (since(fresh[a]) > 64e6) { bad("a row was not refreshed for 64 ms: its data is gone"); for (int i = 0; i < 1024; i++) mem[(size_t)b << 21 | a << 10 | i] = rand(); }
+            open[b] = a; act[b] = t; break;
+        case 5: case 4:                                       // READ, WRITE
+            if (open[b] < 0) { bad("READ or WRITE: no open row"); break; }
+            if (since(act[b]) < 18) bad("READ or WRITE too soon after ACTIVE");
+            if (cmd == 5) { if (top->dram_dqm) bad("READ with DQM"); if (top->dram_dq_oe) bad("READ while we drive the wires"); have_later = true; later = 0; for (int i = 0; i < 4; i++) later |= (unsigned)mem[base + i] << 8 * i; }
+            else { if (!top->dram_dq_oe) bad("WRITE without data"); if (have) bad("both sides drive the wires"); for (int i = 0; i < 4; i++) if (!(top->dram_dqm >> i & 1)) mem[base + i] = top->dram_dq_o >> 8 * i; }
+            if (a >> 10 & 1) { closed[b] = std::max(t + (cmd == 5 ? 1 : 2), act[b] + (long)ceil(42 / NS)); open[b] = -2; }
+            break;
+        case 2: for (int i = 0; i < 4; i++) if (a >> 10 & 1 || i == b) { open[i] = -1; closed[i] = t; } all_closed = true; break;
+        case 1:                                               // refresh: the next row, in all banks
+            for (int i = 0; i < 4; i++) if (open[i] != -1 || since(closed[i]) < 18) bad("refresh with an open row");
+            if (!all_closed) bad("refresh before the first precharge");
+            ref = t; fresh[next_row] = t; next_row = (next_row + 1) & 2047;
+            if (++refs % 4096 == 0) { if (refs > 4096 && since(window) > 64e6) bad("less than 4096 refreshes in 64 ms"); window = t; }
+            break;
+        case 0: if (refs < 8) bad("mode set before 8 refreshes"); if (a != 0x20 || b) bad("unexpected mode"); mode = true; break;
+        case 6: bad("burst stop");
+        }
+        top->dram_dq_i = have ? out : (unsigned)rand() * 2654435761u;       // nothing is sent: garbage
+    }
+} dram;
+// The test changes RAM directly: then the cache's copies are wrong.
+static void uncache() { for (auto &t : top->rootp->soc__DOT__u_cache__DOT__tags.m_storage) t = 0; }
+
 // ---- monitor ----
 static unsigned char cap[480][640], frame[480][640];
 static long frames = 0;
@@ -162,7 +210,7 @@ static void video_step() {
 
 static void tick() {
     top->clk = 1; top->eval(); top->clk = 0; top->eval();
-    uart_step(); video_step(); card.step(); now_++;
+    dram.step(); uart_step(); video_step(); card.step(); now_++;
 }
 static void run(long n) { while (n--) tick(); }
 static void next_frame() { long f = frames; while (frames == f) tick(); }
@@ -274,9 +322,9 @@ int main(int argc, char **argv) {
     std::vector<unsigned char> image;
     if (FILE *b = fopen(part == "mctest" ? "build/mctest.bin" : part == "rtostest" ? "build/rtostest.bin" : "build/computer.bin", "rb")) { int c; while ((c = fgetc(b)) != EOF) image.push_back(c); fclose(b); }
     top = new Vsoc;
-    auto &ram = top->rootp->soc__DOT__u_ram__DOT__mem;
+    auto &ram = dram.mem;
     for (int i = 0; i < 61440; i++) ram[i] = part == "boot" ? rand() : 0;
-    if (part != "boot" && part != "card") for (size_t i = 0; i < image.size(); i++) ram[0x200 + i] = image[i];
+    if (part != "boot" && part != "card") for (size_t i = 0; i < image.size(); i++) ram[0x200 + i] = image[i]; uncache();
     top->sd_miso = 1; top->uart_rx = 1; top->rst_i = 1; top->vid_rst = 1; run(20); top->rst_i = 0; top->vid_rst = 0;
 
     if (part == "mctest" || part == "rtostest") {
@@ -312,7 +360,7 @@ int main(int argc, char **argv) {
             ok &= ask(f) == 6;
         }
         check(ok && ramis(0x200, image.data(), image.size()), "upload of build/computer.bin");
-        ram[0x2345] ^= 4; check(ask(frame_('G', 0)) == 21, "a flipped bit in RAM: refused"); ram[0x2345] ^= 4;
+        ram[0x2345] ^= 4; uncache(); check(ask(frame_('G', 0)) == 21, "a flipped bit in RAM: refused"); ram[0x2345] ^= 4; uncache();
         check(ask(frame_('G', 0)) == 6, "go"); rom_screen = false;
         now_ = 0;
     }
@@ -321,6 +369,7 @@ int main(int argc, char **argv) {
         int all = (image.size() + 511) / 512;
         auto boot = [&](const char *want, const char *what, int dots = -1) {
             for (int i = 0; i < 61440; i++) ram[i] = rand();
+            uncache();
             text.clear(); term.wipe(); card.power(card.present); long t = now_;
             top->rst_i = 1; run(20); top->rst_i = 0;
             while (now_ < t + 3 * HZ && !has(text, "UART\r\n") && !has(text, "loaded\r\n")) tick();
@@ -344,7 +393,7 @@ int main(int argc, char **argv) {
         std::fill(card.disk.begin(), card.disk.end(), 0xFF);  boot("no boot partition", "an empty card");
         card.present = false;                                 boot("none", "no card");
         card.present = true; text.clear();                    // a card without our partition must not spoil the program in RAM
-        card.format(1, 0x83, 1, image); for (size_t i = 0; i < image.size(); i++) ram[0x200 + i] = image[i];
+        card.format(1, 0x83, 1, image); for (size_t i = 0; i < image.size(); i++) ram[0x200 + i] = image[i]; uncache();
         { long t = now_; top->rst_i = 1; run(20); top->rst_i = 0; while (now_ < t + 2 * HZ && !has(text, "RAM\r\n") && !has(text, "UART\r\n")) tick(); }
         check(has(text, "no boot partition\r\nProgram still in RAM"), "no boot partition: the program in RAM");
         card.present = false; boot("none", "no card");
@@ -353,14 +402,14 @@ int main(int argc, char **argv) {
         // a boot partition with no program: load over the UART (here: directly), then `save`
         card.present = true; card.format(1, 0x7F, 1, {}); auto before = card.disk;
         for (int k = 0; k < 2; k++) {
-            if (k == 0) { boot("no valid program", "an empty boot partition"); for (size_t i = 0; i < image.size(); i++) ram[0x200 + i] = image[i]; text.clear(); check(ask(frame_('G', 0)) == 6, "go"); }
+            if (k == 0) { boot("no valid program", "an empty boot partition"); for (size_t i = 0; i < image.size(); i++) ram[0x200 + i] = image[i]; uncache(); text.clear(); check(ask(frame_('G', 0)) == 6, "go"); }
             else boot("Program loaded", "power-on: starts what was saved", all);
             rom_screen = false; long t = now_; while (now_ < t + 2 * HZ && !(has(text, "Type help") && at_prompt())) tick();
             check(has(text, "FreeRTOS V11.3.3") && at_prompt(), "FreeRTOS starts");
             if (k) {
                 check(has(text, "Starting\r\n\r\n6502 computer"), "the boot ROM's text, then FreeRTOS"); check_text("both are on the screen");
                 // the SD card comes before a program in RAM
-                ram[0x200 + image.size() - 1] ^= 1; text.clear(); for (char c : std::string("reboot\r")) txq.push_back(c);
+                ram[0x200 + image.size() - 1] ^= 1; uncache(); text.clear(); for (char c : std::string("reboot\r")) txq.push_back(c);
                 t = now_; while (now_ < t + 2 * HZ && !(has(text, "Type help") && at_prompt())) tick();
                 check(has(text, "Program loaded") && ram[0x200 + image.size() - 1] == image.back(), "reboot: from the SD card again");
                 // a loader calls all the time while the ROM loads from the card

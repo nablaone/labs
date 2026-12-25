@@ -4,7 +4,7 @@
 // The computer: two 6502 cores on one Wishbone bus.
 //
 //  +--------------+
-//  | core 0       |                                 +--> RAM    $0000-$EFFF
+//  | core 0       |                                 +--> SDRAM  $0200-$EFFF
 //  |              |--+   +---------+    +--------+  +--> UART   $F000  --irq--+
 //  +--------------+  +-->|         |    | inter- |--+--> GPU    $F100  --> display
 //        ^               | arbiter |--->| con    |  +--> TIMER  $F200  --irq--+
@@ -18,8 +18,9 @@
 module soc (
     input  wire       clk,
     input  wire       rst_i,
-    input  wire       vid_rst,         // the scan-out only: a CPU reset must not
-                                       // interrupt the monitor's signal
+    input  wire       vid_rst,         // power-on: only for the picture and the SDRAM.
+                                       // A CPU reset must not stop the monitor's signal
+                                       // or the memory's refresh
     output wire       uart_tx,
     input  wire       uart_rx,
     output wire       vid_hsync,
@@ -30,6 +31,13 @@ module soc (
     output wire       sd_mosi,
     input  wire       sd_miso,
     output wire       sd_cs_n,
+    output wire        dram_cke, dram_cs_n, dram_ras_n, dram_cas_n, dram_we_n,
+    output wire [1:0]  dram_ba,
+    output wire [10:0] dram_a,
+    output wire [3:0]  dram_dqm,
+    output wire [31:0] dram_dq_o,
+    output wire        dram_dq_oe,
+    input  wire [31:0] dram_dq_i,
     output wire       core1_run,
     output wire [3:0] leds
 );
@@ -94,8 +102,17 @@ module soc (
         .tim_dat(tim_dat), .tim_ack(tim_ack), .sys_dat(sys_dat), .sys_ack(sys_ack),
         .int_dat(int_dat), .int_ack(int_ack), .spi_dat(spi_dat), .spi_ack(spi_ack));
 
-    wb_ram #(.SIZE(61440)) u_ram (.clk(clk), .wb_stb_i(ram_stb), .wb_we_i(we), .wb_adr_i(adr),
-        .wb_dat_i(dat_m2s), .wb_dat_o(ram_dat), .wb_ack_o(ram_ack));
+    wire        dram_ready, dram_start, dram_done;
+    wire [31:0] dram_q;
+    wb_cache u_cache (.clk(clk), .por(vid_rst), .wb_stb_i(ram_stb), .wb_we_i(we),
+        .wb_adr_i({7'd0, adr}), .wb_dat_i(dat_m2s), .wb_dat_o(ram_dat), .wb_ack_o(ram_ack),
+        .ram_ready(dram_ready), .ram_start(dram_start), .ram_q(dram_q), .ram_done(dram_done));
+
+    sdram u_dram (.clk(clk), .por(vid_rst), .ready(dram_ready), .start(dram_start),
+        .we(we), .adr({7'd0, adr}), .d(dat_m2s), .q(dram_q), .done(dram_done),
+        .sd_cke(dram_cke), .sd_cs_n(dram_cs_n), .sd_ras_n(dram_ras_n), .sd_cas_n(dram_cas_n),
+        .sd_we_n(dram_we_n), .sd_ba(dram_ba), .sd_a(dram_a), .sd_dqm(dram_dqm),
+        .sd_dq_o(dram_dq_o), .sd_dq_oe(dram_dq_oe), .sd_dq_i(dram_dq_i));
 
     wb_rom u_rom (.clk(clk), .wb_stb_i(rom_stb), .wb_adr_i(adr[10:0]),
         .wb_dat_o(rom_dat), .wb_ack_o(rom_ack));

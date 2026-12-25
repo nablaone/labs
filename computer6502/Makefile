@@ -5,7 +5,8 @@
 #   make run      send the firmware to the board over the UART and start it
 #   make mctest   the multicore test on the board, for 40 seconds (then: make run)
 #   make rtostest the same for FreeRTOS on both cores
-#   make unit     testbenches of the timer, UART, GPU and SPI
+#   make ramtest  the SDRAM: 60 seconds of waiting, then short rounds
+#   make unit     testbenches of the timer, UART, GPU, SPI and the cache with the SDRAM
 #   make sim      the whole computer: types commands, checks UART and screen
 #   make bit      synthesize, place and route, pack: build/top.fs (about 1 minute)
 #   make load     into the FPGA's SRAM (gone at power-off)
@@ -19,7 +20,7 @@
 
 BUILD := build
 .DEFAULT_GOAL := test
-.PHONY: test fw run mctest rtostest unit sim bit load flash sdcard term lint clean distclean
+.PHONY: test fw run mctest rtostest ramtest unit sim bit load flash sdcard term lint clean distclean
 test: unit sim
 
 $(BUILD):
@@ -86,6 +87,13 @@ rtostest: $(BUILD)/rtostest.bin
 	@test -n "$(PORT)" || { echo "no /dev/cu.usbserial-* port: is the board plugged in?"; exit 1; }
 	@python3 tools/load.py $(PORT) $< --watch 40
 
+$(BUILD)/ramtest.bin: test/ram.s fw/computer.cfg tools/image.py | $(BUILD)
+	@ca65 -t none -o $(BUILD)/ram.o test/ram.s
+	@ld65 -C fw/computer.cfg -o $(BUILD)/ram_linked.bin $(BUILD)/ram.o none.lib
+	@python3 tools/image.py $(BUILD)/ram_linked.bin $@
+ramtest: $(BUILD)/ramtest.bin
+	@python3 tools/load.py $(PORT) $< --watch 75
+
 # ---- the boot ROM: part of the hardware, in the bitstream ---------------------------
 $(BUILD)/boot.hex: boot/boot.s boot/boot.cfg sd/sd.s | $(BUILD)
 	ca65 -o $(BUILD)/boot.o boot/boot.s
@@ -108,7 +116,8 @@ unit: | $(BUILD)
 	@iverilog -g2012 -s tb -o $(BUILD)/tb_uart rtl/wb_uart16550.v sim/tb_uart.v
 	@iverilog -g2012 -s tb -o $(BUILD)/tb_gpu $(GPU_RTL) sim/tb_gpu.v
 	@iverilog -g2012 -s tb -o $(BUILD)/tb_spi rtl/wb_spi.v sim/tb_spi.v
-	@for t in timer uart gpu spi; do vvp -n $(BUILD)/tb_$$t > $(BUILD)/tb_$$t.log; \
+	@iverilog -g2012 -s tb -o $(BUILD)/tb_cache rtl/wb_cache.v rtl/sdram.v sim/tb_cache.v
+	@for t in timer uart gpu spi cache; do vvp -n $(BUILD)/tb_$$t > $(BUILD)/tb_$$t.log; \
 	  grep -E '^(PASS|FAIL)' $(BUILD)/tb_$$t.log; grep -q '^PASS' $(BUILD)/tb_$$t.log || exit 1; done
 
 $(BUILD)/vsoc/Vsoc: $(SOC_RTL) sim/computer.cpp sim/lint.vlt | $(BUILD)

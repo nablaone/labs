@@ -16,6 +16,7 @@ make flash    # the hardware into the board's flash (there at every power-on)
 make run      # send the firmware over the UART and start it (a few seconds)
 make mctest   # the multicore hardware test on the board for 40 seconds; then make run
 make rtostest # the same for FreeRTOS on both cores
+make ramtest  # the SDRAM: fill it, wait a minute, compare
 make sdcard DISK=disk4   # put the firmware on an SD card in the Mac's reader (see Booting)
 make term     # serial terminal, 115200 baud; quit with Ctrl-A, then X
 ```
@@ -117,8 +118,8 @@ old cards (up to 2 GB) and newer ones.
 
 | Address | |
 |---|---|
-| `$0000-$01FF` | zero page and stack: each core has its own |
-| `$0200-$EFFF` | shared RAM: the program, its variables, C stacks at the top; about 10 KB free |
+| `$0000-$01FF` | zero page and stack: each core has its own, in block RAM |
+| `$0200-$EFFF` | shared RAM, in the SDRAM: the program, its variables, C stacks at the top; about 8 KB free |
 | `$F000` | UART, 16550 layout, 16-byte receive FIFO (interrupt) |
 | `$F100` | GPU: lines, points, characters, 320x200 |
 | `$F200` | timer: 100 Hz tick (interrupt), free-running 100 us counter |
@@ -132,6 +133,35 @@ The registers are described at the top of each file in `rtl/`.
 New in the hardware, compared with the system it comes from: the timer, the
 UART's FIFO, the GPU's ERASE bit (a line can clear pixels, which removes an old
 clock hand), software reset, the boot ROM and the memory map.
+
+## The SDRAM
+
+The 60 KB of shared RAM are in the 8 MB SDRAM inside the FPGA's package. The rest of it
+isn't reachable yet: a 6502 has 16 address bits. Zero page and stacks are still in
+block RAM.
+
+- **`rtl/sdram.v`** is the controller: start-up, reading, writing, and refresh, which
+  the chip needs 4096 times in 64 ms. Refresh goes on while the CPUs are in reset, so a
+  program in RAM survives.
+- **`rtl/wb_cache.v`** is a cache of 8 KB in front of it. It is behind the arbiter, so both
+  cores use the same one: there are no two copies that could differ.
+
+In simulation:
+
+| | Block RAM (before) | SDRAM alone | SDRAM and cache |
+|---|---|---|---|
+| 12 commands pasted at once | 0.36 s | characters lost | 0.36 s |
+| message to another task and back | 7.1 ms | (test fails) | 8.0 ms |
+| one core's speed while the other one is busy | 75 % | 59 % | 74 % |
+| block RAMs in the whole design | 41 | 11 | 17 |
+
+The simulated SDRAM (`sim/computer.cpp`) refuses commands that come too early, and spoils
+rows that weren't refreshed in time. On the board, `make ramtest` waits a minute between
+writing and reading. With refresh switched off as a test, the program itself was
+gone after that minute.
+
+The chip's connections have no pins on the outside; their places are from
+[Project Apicula](https://github.com/YosysHQ/apicula/blob/master/doc/sdram.md).
 
 ## For two cores
 
@@ -211,7 +241,7 @@ margin is thin.
 
 **What it costs.** Two cores do about 1.4 times the work of one: they share one
 bus. The kernel is compiled C on an 8-bit CPU: a task switch takes about 1 ms, and
-a notification to another task and back 7 ms. Only one core at a time can be in the
+a notification to another task and back 8 ms. Only one core at a time can be in the
 kernel, so programs that talk a lot gain nothing: the console is slower than it was
 with FreeRTOS on core 0 only (12 commands pasted at once: 0.35 s, before 0.18 s).
 
@@ -227,14 +257,15 @@ for both cores, `jmpvec` shared or not saved.
 
 | | Used | Of |
 |---|---|---|
-| LUT4 | 5231 | 20 736 (25 %) |
-| Flip-flops | 1206 | 15 552 (8 %) |
-| Block RAM | 41 | 46 (89 %) |
-| Fastest clock | 38.9 MHz | 25.2 MHz needed |
+| LUT4 | 5640 | 20 736 (27 %) |
+| Flip-flops | 1322 | 15 552 (8 %) |
+| Block RAM | 17 | 46 (37 %) |
+| Fastest clock | 37.0 MHz | 25.2 MHz needed |
 
 ## Tests
 
-`make unit` tests the timer, the UART FIFO, the GPU's ERASE bit and the SPI. `make sim`
+`make unit` tests the timer, the UART FIFO, the GPU's ERASE bit, the
+SPI, and the cache with random accesses over all 8 MB. `make sim`
 runs the real firmware and the two test programs on the whole computer (without the
 PLL and the HDMI pins) in eight parallel parts. It types commands, and compares the screen, pixel
 by pixel, with a terminal and a clock drawn independently from the UART's
@@ -249,7 +280,8 @@ own way but the same way every time, although nextpnr reported no problem. With 
 boot ROM, 4 of 4 were good. With the interrupt controller, 2 of 4 are bad (seeds
 11 and 14: one is silent, one drops every second character). With
 `TAKE`, 4 of 4 are good again. With the SD card's SPI, 3 of 4: seed 12 loses
-characters, so seed 13 is used.
+characters, so seed 13 is used. With the SDRAM, 3 of 4: seed 14 drops every second
+character; 13 is still good.
 The firmware is no longer part of the bitstream, so changing it can't change the
 placement. What is known:
 
@@ -264,4 +296,4 @@ may be affected too.
 
 ## Next
 
-- The board's 8 MB SDRAM, through a window in the address space.
+- The rest of the 8 MB SDRAM, through a window in the address space.

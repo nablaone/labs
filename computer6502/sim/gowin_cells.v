@@ -64,3 +64,16 @@ module TLVDS_OBUF (input wire I, output wire O, OB);
     assign O = I;
     assign OB = ~I;
 endmodule
+
+// Two bits per clock: D0 while CLK is high, D1 while it is low.
+module ODDR (input wire CLK, D0, D1, TX, output wire Q0, Q1);
+    reg first = 1'b0, second = 1'b0;
+    always @(posedge CLK) begin first <= D0; second <= D1; end
+    assign Q0 = CLK ? first : second;
+    assign Q1 = TX;
+endmodule
+
+module IOBUF (inout wire IO, input wire I, OEN, output wire O);
+    assign IO = OEN ? 1'bz : I;
+    assign O = IO;
+endmodule
