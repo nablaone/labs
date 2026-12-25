@@ -3,7 +3,7 @@
 
 // Wishbone arbiter: three masters, one bus.
 //
-//   m0 = video DMA   fixed priority: it has a deadline
+//   m0 = DMA         fixed priority. Not used yet
 //   m1 = core 0  \   round-robin between them: when both want the bus,
 //   m2 = core 1  /   the one that did not have it last time goes first
 //
@@ -17,7 +17,7 @@
 module wb_arbiter (
     input  wire        clk,
     input  wire        rst,
-    // master 0: video DMA
+    // master 0: DMA
     input  wire        m0_cyc, input wire m0_stb, input wire m0_we,
     input  wire [15:0] m0_adr, input wire [7:0] m0_dat,
     output wire        m0_ack,

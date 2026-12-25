@@ -246,9 +246,10 @@ static void draw_ref(int h, int m, int s) {
         for (int j = 0; j < 8; j++) for (int i = 0; i < 8; i++) if (font[ch * 8 + j] >> i & 1) dot(c * 8 + i, r * 8 + j);
     }
 }
+static const int INK = 0xFF, PAPER = 0x01;        // the GPU's colours after a reset
 static int diff(int x0, int x1, int y0, int y1) {
     int n = 0;
-    for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) n += frame[40 + 2 * y][2 * x] != ref[y][x];
+    for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) n += frame[40 + 2 * y][2 * x] != (ref[y][x] ? INK : PAPER);
     return n;
 }
 // The second the clock shows, if the hands are exactly right for h:m:s, or -1.
@@ -259,7 +260,7 @@ static int clock_reads(int h, int m) {
 static void save(const char *name) {
     std::string p = std::string("build/") + name; FILE *f = fopen(p.c_str(), "wb");
     fprintf(f, "P6\n640 480\n255\n");
-    for (auto &row : frame) for (unsigned char v : row) { fputc(v ? 255 : 0, f); fputc(v ? 255 : 0, f); fputc(v ? 255 : 96, f); }
+    for (auto &row : frame) for (unsigned char v : row) { fputc((v >> 5) * 255 / 7, f); fputc((v >> 2 & 7) * 255 / 7, f); fputc((v & 3) * 85, f); }
     fclose(f);
 }
 
@@ -268,6 +269,7 @@ static void check(bool ok, const char *what) { printf("%s %s\n", ok ? "ok  " : "
 static void check_text(const char *what) {        // the screen may still be catching up: up to 8 frames after a page of text
     int n = 0;
     for (int i = 0; i < 20; i++) { next_frame(); draw_ref(0, 0, 0); n = diff(0, 240, 0, 80) + diff(0, 320, 80, 200); if (!n) break; }
+    for (int y = 0; y < 480; y++) if (y < 40 || y >= 440) for (int x = 0; x < 640; x++) n += frame[y][x] != PAPER;
     check(n == 0, what);
 }
 static bool at_prompt() {                         // after a new line, or after clearing the screen
@@ -486,8 +488,8 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 1000; i++) { tick(); fill = std::max<int>(fill, top->rootp->soc__DOT__u_uart__DOT__count); }
         all = has(text.substr(from), "\nline-11-abcd\r");
     }
-    printf("     %.2f s; the UART's FIFO held up to %d of 16\n", 1 - (double)(end - now_) / HZ, fill);
-    check(fill <= 15, "interrupts are served in time: the FIFO never fills up");
+    printf("     %.2f s; the UART's FIFO held up to %d of 64\n", 1 - (double)(end - now_) / HZ, fill);
+    check(fill <= 32, "interrupts are served in time: the FIFO stays half empty");
     all = true; for (int i = 0; i < 12; i++) { char b[32]; sprintf(b, "\nline-%02d-abcd\r", i); all &= text.find(b, from) != std::string::npos; }
     check(all, "12 commands pasted at full speed");
     for (int i = 0; i < 4; i++) cmd("mem 6800");

@@ -173,9 +173,9 @@ char con_getc( void )
     return c;
 }
 
-/* From the UART's FIFO into the ring. The FIFO holds 16 characters, 1.4 ms at full
- * speed, and a tick with a task switch keeps interrupts masked for longer. So the
- * interrupt code calls this between its steps, too. Core 0 only. */
+/* From the UART's FIFO into the ring. The FIFO holds 64 characters, 5.7 ms at full
+ * speed. A tick with a task switch keeps interrupts masked for about 2 ms; to keep a
+ * margin, the interrupt code calls this between its steps, too. Core 0 only. */
 static void rx_poll( void )
 {
     static uint8_t c;

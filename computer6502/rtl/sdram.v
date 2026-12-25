@@ -1,12 +1,12 @@
 `default_nettype none
 `timescale 1ns/1ps
 
-// Controller for the SDRAM inside the FPGA's package: 8 MB. It reads whole words of
-// 4 bytes and writes single bytes, for the cache in front of it (wb_cache.v).
+// Controller for the SDRAM inside the FPGA's package: 8 MB. It reads 1 to
+// 16 words of 4 bytes in a row, and writes single bytes. Who may use it when: sdram_ports.v.
 //
-// `start` while `ready` is 1 starts an access. A read is over when `done` is 1 for a clock,
-// with the word in `q`. A write needs no answer: the controller keeps the address and the
-// byte, and is `ready` again when it is over.
+// `start` while `ready` is 1 starts an access. The words of a read come in `q`, one per clock
+// in which `valid` is 1. They must all be in one row (1 KB). A write needs no answer: the
+// controller keeps the address and the byte, and is `ready` again when it is over.
 //
 // THE CHIP: 4 banks of 2048 rows of 256 words of 32 bits. A row must be opened
 // (ACTIVE) before a READ or WRITE in it, and closed (precharged) before another one is
@@ -21,6 +21,8 @@
 //   READ         ACTIVE    READ      -         take the data
 //   the chip          sees      sees      sends it, valid here ^
 //   WRITE        ACTIVE    WRITE
+//
+// Longer reads: a READ in every clock from E1 on, and from E3 on a word in every clock.
 //
 // REFRESH: the memory cells are capacitors and leak. The chip wants 4096 refreshes in
 // 64 ms, one every 393 clocks; here one is due every 384. It goes before the next access,
@@ -42,8 +44,9 @@ module sdram #(
     input  wire        we,
     input  wire [22:0] adr,                // bank 2, row 11, column 8, byte 2
     input  wire [7:0]  d,
+    input  wire [4:0]  len,                // read: words, 1 to 16
     output reg  [31:0] q,
-    output reg         done,
+    output reg         valid,
     // the chip
     output wire        sd_cke,
     output wire        sd_cs_n,
@@ -61,7 +64,7 @@ module sdram #(
     localparam [10:0] MODE    = 11'h020;   // one word at a time, data 2 clocks after READ
     localparam [10:0] A10     = 11'h400;   // PRECHARGE: all banks. READ, WRITE: auto-precharge
 
-    localparam [2:0] INIT = 3'd0, IDLE = 3'd1, COLUMN = 3'd2, CAS = 3'd3, DATA = 3'd4;
+    localparam [2:0] INIT = 3'd0, IDLE = 3'd1, COLUMN = 3'd2, DRAIN = 3'd3;
 
     // (yosys 0.72 crashes when it re-encodes this one: leave it as written.)
     (* fsm_encoding = "none" *) reg [2:0] state;
@@ -73,6 +76,8 @@ module sdram #(
     reg        we_r;                       // the access: we, column, byte in the word, data
     reg [7:0]  col, d_r;
     reg [1:0]  lane;
+    reg [4:0]  left;                       // READs still to send
+    reg [1:0]  sent;                       // a READ went out one, two clocks ago
 
     assign ready = (state == IDLE) && busy == 2'd0 && !due;
 
@@ -85,11 +90,13 @@ module sdram #(
     always @(posedge clk)
         if (por) begin
             state <= INIT;  init <= POWERUP + 13'd64;  cmd <= NOP;  busy <= 2'd0;
-            timer <= 9'd0;  due <= 1'b0;  done <= 1'b0;  sd_dq_oe <= 1'b0;
+            timer <= 9'd0;  due <= 1'b0;  valid <= 1'b0;  sent <= 2'b00;  sd_dq_oe <= 1'b0;
             sd_dqm <= 4'b1111;
         end else begin
             cmd      <= NOP;               // unless something below says otherwise
-            done     <= 1'b0;
+            sent     <= {sent[0], 1'b0};
+            valid    <= sent[1];
+            if (sent[1]) q <= sd_dq_i;     // two clocks after its READ
             sd_dq_oe <= 1'b0;
             sd_dqm   <= 4'b0000;
             if (busy != 2'd0) busy <= busy - 2'd1;
@@ -116,12 +123,13 @@ module sdram #(
                         sd_ba <= adr[22:21];
                         sd_a  <= adr[20:10];
                         {we_r, col, lane, d_r} <= {we, adr[9:0], d};
+                        left  <= len;
                         state <= COLUMN;
                     end
                 end
 
                 COLUMN: begin
-                    sd_a    <= A10 | {3'd0, col};
+                    sd_a    <= (we_r || left == 5'd1 ? A10 : 11'd0) | {3'd0, col};
                     sd_dq_o <= {4{d_r}};
                     if (we_r) begin
                         cmd      <= WRITE;
@@ -130,18 +138,15 @@ module sdram #(
                         busy     <= 2'd2;
                         state    <= IDLE;
                     end else begin
-                        cmd   <= READ;
-                        state <= CAS;
+                        cmd     <= READ;
+                        sent[0] <= 1'b1;
+                        col     <= col + 8'd1;
+                        left    <= left - 5'd1;
+                        if (left == 5'd1) state <= DRAIN;
                     end
                 end
 
-                CAS: state <= DATA;
-
-                default: begin             // DATA
-                    q     <= sd_dq_i;
-                    done  <= 1'b1;
-                    state <= IDLE;
-                end
+                default: if (!sent[0]) state <= IDLE;      // DRAIN: the last words arrive
             endcase
         end
 endmodule

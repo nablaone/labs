@@ -26,7 +26,7 @@ module soc (
     output wire       vid_hsync,
     output wire       vid_vsync,
     output wire       vid_de,
-    output wire       vid_pixel,
+    output wire [7:0] vid_pixel,       // 3 bits red, 3 green, 2 blue
     output wire       sd_sck,          // the SD card, SPI mode
     output wire       sd_mosi,
     input  wire       sd_miso,
@@ -85,8 +85,8 @@ module soc (
         .bus_write_i(cyc && we && ack), .bus_adr_i(adr),
         .sync(c1_sync), .lock(c1_lock), .local_ack(c1_local));
 
-    // The arbiter's first port (video DMA in the design it comes from) is free: a
-    // place for a DMA controller later, for example for an SD card.
+    // The arbiter's first port isn't used. A DMA controller there would go through the cache,
+    // so the CPUs would always see what it wrote.
     wb_arbiter u_arb (.clk(clk), .rst(rst),
         .m0_cyc(1'b0), .m0_stb(1'b0), .m0_we(1'b0), .m0_adr(16'd0), .m0_dat(8'd0), .m0_ack(no_ack),
         .m1_cyc(c0_cyc), .m1_stb(c0_stb), .m1_we(c0_we), .m1_adr(c0_adr), .m1_dat(c0_dat), .m1_ack(c0_ack),
@@ -102,14 +102,28 @@ module soc (
         .tim_dat(tim_dat), .tim_ack(tim_ack), .sys_dat(sys_dat), .sys_ack(sys_ack),
         .int_dat(int_dat), .int_ack(int_ack), .spi_dat(spi_dat), .spi_ack(spi_ack));
 
-    wire        dram_ready, dram_start, dram_done;
-    wire [31:0] dram_q;
+    // ---- the SDRAM and its users ----
+    wire        cpu_req, cpu_ack, cpu_valid, draw_req, draw_ack, scan_req, scan_ack, scan_valid;
+    wire [22:0] draw_adr, scan_adr, ram_adr;
+    wire [7:0]  draw_d, ram_d;
+    wire [31:0] ram_q;
+    wire [4:0]  ram_len;
+    wire        ram_ready, ram_start, ram_we, ram_valid;
+
     wb_cache u_cache (.clk(clk), .por(vid_rst), .wb_stb_i(ram_stb), .wb_we_i(we),
         .wb_adr_i({7'd0, adr}), .wb_dat_i(dat_m2s), .wb_dat_o(ram_dat), .wb_ack_o(ram_ack),
-        .ram_ready(dram_ready), .ram_start(dram_start), .ram_q(dram_q), .ram_done(dram_done));
+        .ram_req(cpu_req), .ram_ack(cpu_ack), .ram_q(ram_q), .ram_valid(cpu_valid));
 
-    sdram u_dram (.clk(clk), .por(vid_rst), .ready(dram_ready), .start(dram_start),
-        .we(we), .adr({7'd0, adr}), .d(dat_m2s), .q(dram_q), .done(dram_done),
+    sdram_ports u_ports (.clk(clk), .por(vid_rst),
+        .scan_req(scan_req), .scan_adr(scan_adr), .scan_ack(scan_ack), .scan_valid(scan_valid),
+        .cpu_req(cpu_req), .cpu_we(we), .cpu_adr({7'd0, adr}), .cpu_d(dat_m2s),
+        .cpu_ack(cpu_ack), .cpu_valid(cpu_valid),
+        .draw_req(draw_req), .draw_adr(draw_adr), .draw_d(draw_d), .draw_ack(draw_ack),
+        .ready(ram_ready), .start(ram_start), .we(ram_we), .adr(ram_adr), .d(ram_d),
+        .len(ram_len), .valid(ram_valid));
+
+    sdram u_dram (.clk(clk), .por(vid_rst), .ready(ram_ready), .start(ram_start), .we(ram_we),
+        .adr(ram_adr), .d(ram_d), .len(ram_len), .q(ram_q), .valid(ram_valid),
         .sd_cke(dram_cke), .sd_cs_n(dram_cs_n), .sd_ras_n(dram_ras_n), .sd_cas_n(dram_cas_n),
         .sd_we_n(dram_we_n), .sd_ba(dram_ba), .sd_a(dram_a), .sd_dqm(dram_dqm),
         .sd_dq_o(dram_dq_o), .sd_dq_oe(dram_dq_oe), .sd_dq_i(dram_dq_i));
@@ -123,6 +137,9 @@ module soc (
 
     wb_gpu u_gpu (.clk(clk), .rst(rst), .vid_rst(vid_rst), .wb_stb_i(gpu_stb), .wb_we_i(we),
         .wb_adr_i(adr[3:0]), .wb_dat_i(dat_m2s), .wb_dat_o(gpu_dat), .wb_ack_o(gpu_ack),
+        .draw_req(draw_req), .draw_adr(draw_adr), .draw_d(draw_d), .draw_ack(draw_ack),
+        .scan_req(scan_req), .scan_adr(scan_adr), .scan_ack(scan_ack), .scan_valid(scan_valid),
+        .scan_q(ram_q),
         .vid_hsync(vid_hsync), .vid_vsync(vid_vsync), .vid_de(vid_de), .vid_pixel(vid_pixel));
 
     wb_timer u_tim (.clk(clk), .rst(rst), .wb_stb_i(tim_stb), .wb_we_i(we), .wb_adr_i(adr[3:0]),

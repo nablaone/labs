@@ -31,6 +31,8 @@
 #define GPU_STATUS      REG( 0xF106 )
 #define GPU_CHAR        REG( 0xF109 )
 #define GPU_MODE        REG( 0xF10A )
+#define GPU_COLOR       REG( 0xF10B )       /* RRRGGGBB, for what is drawn from now on */
+#define GPU_BACK        REG( 0xF10C )       /* background, erasing and the border */
 #define GPU_BUSY        0x02
 #define MODE_OPAQUE     0x01
 #define MODE_ERASE      0x02

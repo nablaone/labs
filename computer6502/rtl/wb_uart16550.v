@@ -2,7 +2,7 @@
 `timescale 1ns/1ps
 
 // UART with the 16550's register layout (as in a PC's COM port), at $F000.
-// 8N1 only. Received bytes wait in a 16-byte FIFO (always on), so a burst
+// 8N1 only. Received bytes wait in a 64-byte FIFO (always on), so a burst
 // survives while a context switch keeps interrupts masked. No transmit FIFO.
 //
 //   offset  read                      write
@@ -60,10 +60,10 @@ module wb_uart16550 (
     reg [1:0] rx_sync;                // two flip-flops: rx comes from outside the clock domain
     reg [7:0] rx_shift;
     reg       rx_busy, overrun;
-    reg [7:0] fifo [0:15];
-    reg [3:0] wptr, rptr;
-    reg [4:0] count /* verilator public_flat_rd */;
-    wire      dr  = (count != 5'd0);
+    reg [7:0] fifo [0:63];
+    reg [5:0] wptr, rptr;
+    reg [6:0] count /* verilator public_flat_rd */;
+    wire      dr  = (count != 7'd0);
     wire [7:0] rbr = fifo[rptr];
     reg [3:0] rx_bits, rx_ticks;
 
@@ -74,16 +74,16 @@ module wb_uart16550 (
 
     // --- receive FIFO ---
     wire rx_done = rx_busy && tick && rx_ticks == 4'd7 && rx_bits == 4'd9;    // in the stop bit
-    wire push    = rx_done && !count[4];
+    wire push    = rx_done && !count[6];
     wire pop     = rd && wb_adr_i == 3'd0 && !dlab && dr;
     always @(posedge clk) if (push) fifo[wptr] <= rx_shift;
     always @(posedge clk)
-        if (rst) begin wptr <= 4'd0; rptr <= 4'd0; count <= 5'd0; overrun <= 1'b0; end
+        if (rst) begin wptr <= 6'd0; rptr <= 6'd0; count <= 7'd0; overrun <= 1'b0; end
         else begin
-            if (push) wptr <= wptr + 4'd1;
-            if (pop)  rptr <= rptr + 4'd1;
-            count <= count + {4'd0, push} - {4'd0, pop};
-            if (rx_done && count[4])          overrun <= 1'b1;
+            if (push) wptr <= wptr + 6'd1;
+            if (pop)  rptr <= rptr + 6'd1;
+            count <= count + {6'd0, push} - {6'd0, pop};
+            if (rx_done && count[6])          overrun <= 1'b1;
             else if (rd && wb_adr_i == 3'd5)  overrun <= 1'b0;
         end
 

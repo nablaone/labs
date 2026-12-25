@@ -120,8 +120,8 @@ old cards (up to 2 GB) and newer ones.
 |---|---|
 | `$0000-$01FF` | zero page and stack: each core has its own, in block RAM |
 | `$0200-$EFFF` | shared RAM, in the SDRAM: the program, its variables, C stacks at the top; about 8 KB free |
-| `$F000` | UART, 16550 layout, 16-byte receive FIFO (interrupt) |
-| `$F100` | GPU: lines, points, characters, 320x200 |
+| `$F000` | UART, 16550 layout, 64-byte receive FIFO (interrupt) |
+| `$F100` | GPU: lines, points, characters, 320x200 in 256 colours |
 | `$F200` | timer: 100 Hz tick (interrupt), free-running 100 us counter |
 | `$F300` | system control: start core 1, LEDs, reset |
 | `$F400` | interrupt controller: which core gets which interrupt, and doorbells between the cores |
@@ -137,23 +137,37 @@ clock hand), software reset, the boot ROM and the memory map.
 ## The SDRAM
 
 The 60 KB of shared RAM are in the 8 MB SDRAM inside the FPGA's package. The rest of it
-isn't reachable yet: a 6502 has 16 address bits. Zero page and stacks are still in
-block RAM.
+isn't reachable for the CPUs yet: a 6502 has 16 address bits. Zero page and stacks are
+still in block RAM.
 
 - **`rtl/sdram.v`** is the controller: start-up, reading, writing, and refresh, which
   the chip needs 4096 times in 64 ms. Refresh goes on while the CPUs are in reset, so a
   program in RAM survives.
 - **`rtl/wb_cache.v`** is a cache of 8 KB in front of it. It is behind the arbiter, so both
   cores use the same one: there are no two copies that could differ.
+- **`rtl/sdram_ports.v`** decides who is next: the monitor's lines first, then the CPUs and
+  the GPU in turns.
 
-In simulation:
+| Address in the SDRAM | |
+|---|---|
+| `$000000-$00FFFF` | what the CPUs see at `$0200-$EFFF` |
+| `$200000-$218FFF` | the picture: 200 rows of 512 bytes, of which 320 are shown |
 
-| | Block RAM (before) | SDRAM alone | SDRAM and cache |
-|---|---|---|---|
-| 12 commands pasted at once | 0.36 s | characters lost | 0.36 s |
-| message to another task and back | 7.1 ms | (test fails) | 8.0 ms |
-| one core's speed while the other one is busy | 75 % | 59 % | 74 % |
-| block RAMs in the whole design | 41 | 11 | 17 |
+**The picture** has one byte per pixel: 3 bits red, 3 green, 2 blue. A pixel's address is
+`$200000 + 512 y + x`, so the hardware only puts bits next to each other, and drawing a pixel is
+one write. Each row is on the screen for two lines; in that time the next one is
+fetched into a line buffer, which takes about 6 % of the SDRAM's time. The GPU draws in the
+order in which the commands were sent. After power-on the picture is random until the
+boot ROM clears it, a few hundredths of a second later.
+
+In simulation (the last column has the picture in the SDRAM too):
+
+| | All in block RAM | SDRAM alone | With the cache | And the picture |
+|---|---|---|---|---|
+| 12 commands pasted at once | 0.36 s | characters lost | 0.36 s | 0.36 s |
+| message to another task and back | 7.1 ms | (test fails) | 8.0 ms | 8.5 ms |
+| one core's speed while the other one is busy | 75 % | 59 % | 74 % | 75 % |
+| block RAMs in the whole design | 41 | 11 | 17 | 15 |
 
 The simulated SDRAM (`sim/computer.cpp`) refuses commands that come too early, and spoils
 rows that weren't refreshed in time. On the board, `make ramtest` waits a minute between
@@ -233,15 +247,14 @@ What two cores need on top:
 - **A crash** (failed assert, stack overflow) stops both cores, then prints.
 
 The timer and the UART interrupt core 0. A tick with a task switch masks
-interrupts there for about 2 ms, but the UART's FIFO is full after 1.4 ms. So the
-interrupt code empties the FIFO between its steps too (`rx_poll` in `fw/board.c`).
-In the simulation it usually holds up to 11 of 16 characters, but it depends on the
-moment: pasting at 18 different ones, the worst was 15. Nothing was lost, but the
-margin is thin.
+interrupts there for about 2 ms, in which 23 characters can arrive. The UART's FIFO holds
+64, and the interrupt code empties it between its steps too (`rx_poll` in
+`fw/board.c`). (With a FIFO of 16, about 1 in 140 pasted commands lost a character on the
+board after the picture moved to the SDRAM.)
 
 **What it costs.** Two cores do about 1.4 times the work of one: they share one
 bus. The kernel is compiled C on an 8-bit CPU: a task switch takes about 1 ms, and
-a notification to another task and back 8 ms. Only one core at a time can be in the
+a notification to another task and back 8.5 ms. Only one core at a time can be in the
 kernel, so programs that talk a lot gain nothing: the console is slower than it was
 with FreeRTOS on core 0 only (12 commands pasted at once: 0.35 s, before 0.18 s).
 
@@ -257,15 +270,15 @@ for both cores, `jmpvec` shared or not saved.
 
 | | Used | Of |
 |---|---|---|
-| LUT4 | 5640 | 20 736 (27 %) |
-| Flip-flops | 1322 | 15 552 (8 %) |
-| Block RAM | 17 | 46 (37 %) |
-| Fastest clock | 37.0 MHz | 25.2 MHz needed |
+| LUT4 | 4664 | 20 736 (22 %) |
+| Flip-flops | 1271 | 15 552 (8 %) |
+| Block RAM | 15 | 46 (33 %) |
+| Fastest clock | 36.3 MHz | 25.2 MHz needed |
 
 ## Tests
 
-`make unit` tests the timer, the UART FIFO, the GPU's ERASE bit, the
-SPI, and the cache with random accesses over all 8 MB. `make sim`
+`make unit` tests the timer, the UART FIFO, the GPU (drawing, colours, and a
+whole frame for the monitor), the SPI, and the cache with random accesses over all 8 MB. `make sim`
 runs the real firmware and the two test programs on the whole computer (without the
 PLL and the HDMI pins) in eight parallel parts. It types commands, and compares the screen, pixel
 by pixel, with a terminal and a clock drawn independently from the UART's
@@ -281,7 +294,8 @@ boot ROM, 4 of 4 were good. With the interrupt controller, 2 of 4 are bad (seeds
 11 and 14: one is silent, one drops every second character). With
 `TAKE`, 4 of 4 are good again. With the SD card's SPI, 3 of 4: seed 12 loses
 characters, so seed 13 is used. With the SDRAM, 3 of 4: seed 14 drops every second
-character; 13 is still good.
+character. With the picture in the SDRAM, 2 of 4: 11 and 13 fail, 14 and 15 are good, so
+seed 15 is used.
 The firmware is no longer part of the bitstream, so changing it can't change the
 placement. What is known:
 
@@ -297,3 +311,5 @@ may be affected too.
 ## Next
 
 - The rest of the 8 MB SDRAM, through a window in the address space.
+- A copy engine: from the SD card to the SDRAM, inside the SDRAM, and rectangles, like the
+  Amiga's blitter. It would be one more port in `rtl/sdram_ports.v`.

@@ -223,8 +223,8 @@ static void hands( void )
     hand( hs, 29, 0 );
 }
 
-/* Erase the old hands and draw the new ones. The commands of one step may
- * finish in any order, so wait between the steps. */
+/* Erase the old hands and draw the new ones. The GPU draws in the order of the
+ * commands, but MODE counts when a command is sent: no waiting is needed for it. */
 static void clock_update( void )
 {
     static uint8_t seq, h, m, s;

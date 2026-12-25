@@ -106,7 +106,7 @@ $(BUILD)/boot.hex: boot/boot.s boot/boot.cfg sd/sd.s | $(BUILD)
 # ---- hardware ------------------------------------------------------------------------
 RTL     := $(wildcard rtl/*.v)
 SOC_RTL := $(filter-out rtl/top.v rtl/clocks.v rtl/hdmi_out.v rtl/tmds_encoder.v,$(RTL))
-GPU_RTL := rtl/wb_gpu.v rtl/line_engine.v rtl/char_engine.v rtl/font_rom.v rtl/vram_bank.v
+GPU_RTL := rtl/wb_gpu.v rtl/line_engine.v rtl/char_engine.v rtl/font_rom.v
 
 lint: $(BUILD)/boot.hex
 	verilator --lint-only -Wall sim/lint.vlt --timing --top-module top $(RTL) sim/gowin_cells.v
@@ -116,7 +116,7 @@ unit: | $(BUILD)
 	@iverilog -g2012 -s tb -o $(BUILD)/tb_uart rtl/wb_uart16550.v sim/tb_uart.v
 	@iverilog -g2012 -s tb -o $(BUILD)/tb_gpu $(GPU_RTL) sim/tb_gpu.v
 	@iverilog -g2012 -s tb -o $(BUILD)/tb_spi rtl/wb_spi.v sim/tb_spi.v
-	@iverilog -g2012 -s tb -o $(BUILD)/tb_cache rtl/wb_cache.v rtl/sdram.v sim/tb_cache.v
+	@iverilog -g2012 -s tb -o $(BUILD)/tb_cache rtl/wb_cache.v rtl/sdram_ports.v rtl/sdram.v sim/tb_cache.v
 	@for t in timer uart gpu spi cache; do vvp -n $(BUILD)/tb_$$t > $(BUILD)/tb_$$t.log; \
 	  grep -E '^(PASS|FAIL)' $(BUILD)/tb_$$t.log; grep -q '^PASS' $(BUILD)/tb_$$t.log || exit 1; done
 
@@ -142,7 +142,7 @@ $(BUILD)/synth.json: $(RTL) $(BUILD)/boot.hex font/font8x8.hex
 # layout fails the same way at half the clock speed. The cause is not known. So
 # the seed is fixed to one tested on the board. After a change to the hardware,
 # test again, and if it doesn't boot: make bit SEED=14 (delete build/pnr.json first).
-SEED ?= 13
+SEED ?= 15
 $(BUILD)/pnr.json: $(BUILD)/synth.json tangnano20k.cst
 	nextpnr-himbaechel -q -l $(BUILD)/nextpnr.log --json $< --write $@ --device GW2AR-LV18QN88C8/I7 \
 	  --vopt family=GW2A-18C --vopt cst=tangnano20k.cst --freq 27 --seed $(SEED)

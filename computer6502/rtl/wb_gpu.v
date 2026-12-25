@@ -1,14 +1,21 @@
 `default_nettype none
 `timescale 1ns/1ps
 
-// The GPU from 21, on Wishbone, with points and characters.
+// The GPU on Wishbone: lines, points and characters, 320x200 with 256 colours.
 //
-//                                                 +--> line engine 0..3 --+
-//   Wishbone --> registers --> [ command FIFO ] --+    (lines, points)    +--> bank arbiters
-//                                 256 deep        +--> character engine --+         |
-//                                                                              [ VRAM: 4 banks ]
-//                                                                                   |
-//                                              hsync, vsync, de, pixel <-- scan-out +
+//   Wishbone --> registers --> [ command FIFO ] --+--> line engine ------+
+//                                 256 deep        +--> character engine -+--> one pixel
+//                                                                               |
+//                                             the SDRAM (sdram_ports.v)  <------+
+//                                                 |
+//   hsync, vsync, de, pixel <-- scan-out <-- [ line buffer: 2 lines ]
+//
+// THE PICTURE is in the SDRAM, one byte per pixel, 512 bytes from one row to the next (320
+// are used). So a pixel's address needs no arithmetic:
+//
+//   PICTURE | y (8 bits) | x (9 bits)
+//
+// A byte is a colour: 3 bits red, 3 green, 2 blue, from the top.
 //
 // Registers ($F100):
 //   0  X0L     x0, low byte                     read: commands waiting (up to 255)
@@ -23,20 +30,18 @@
 //   9  CHAR    character code, and send a CHARACTER at (x0,y0); then x0 += 8,
 //              so a string is: x0, y0, then one write per character
 //  10  MODE    bit 0 OPAQUE: characters also clear their background
-//              bit 1 ERASE:  lines and points clear pixels instead of setting them
+//              bit 1 ERASE:  lines and points are drawn in the background colour
+//  11  COLOR   colour of what is drawn from now on      after a reset: white
+//  12  BACK    background colour, and the border's       after a reset: dark blue
 // Everything is clipped: pixels outside 320x200 are not written.
 //
-// ORDER. Commands start in the order they were sent, but the engines work in
-// parallel, so a later command can finish first. That matters only when an
-// opaque character or an erased line overlaps something else: wait for busy = 0 in between.
-// (Characters among themselves stay in order: there is one character engine.)
+// ORDER. Commands are drawn one after the other, in the order they were sent. `busy` = 0: all
+// of it is in the picture.
 //
-// The registers are loaded one byte at a time, so only one core may use them
-// (core 1 in this computer) or the cores must take turns with a lock.
-//
-// VRAM banks as in 21: bank = (x + 2y) mod 4, address = y * 80 + x / 4.
+// The registers are loaded one byte at a time, so only one core may use them or the cores
+// must take turns with a lock.
 module wb_gpu #(
-    parameter ENGINES = 4              // line engines, 1 to 4
+    parameter [5:0] PICTURE = 6'b010000        // the upper address bits: $200000, bank 1
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -49,21 +54,26 @@ module wb_gpu #(
     input  wire [7:0]  wb_dat_i,
     output reg  [7:0]  wb_dat_o,
     output reg         wb_ack_o,
+    // SDRAM: pixels to write
+    output reg         draw_req,
+    output reg  [22:0] draw_adr,
+    output reg  [7:0]  draw_d,
+    input  wire        draw_ack,
+    // SDRAM: lines to show, 16 words at a time
+    output wire        scan_req,
+    output wire [22:0] scan_adr,
+    input  wire        scan_ack,
+    input  wire        scan_valid,
+    input  wire [31:0] scan_q,
     // display, 640x480 timing
     output reg         vid_hsync,
     output reg         vid_vsync,
     output reg         vid_de,         // inside the 640x480 picture
-    output wire        vid_pixel
+    output wire [7:0]  vid_pixel
 );
-    // Everything that writes pixels has an index in busy, start, req, gnt, px, py, pd:
-    //   0 .. ENGINES-1   the line engines
-    //   CHAR_ENG         the character engine, the last one
-    localparam CHAR_ENG = ENGINES;
-    localparam N        = ENGINES + 1;     // all of them
-
     // ---- registers -----------------------------------------------------------------
     reg  [8:0] x0, x1;
-    reg  [7:0] y0;
+    reg  [7:0] y0, color, back;
     reg        hold, opaque, erase;
 
     wire access  = wb_stb_i && !wb_ack_o;
@@ -74,16 +84,18 @@ module wb_gpu #(
     wire wr_char  = wr && wb_adr_i == 4'd9;
     wire push     = (wr_line || wr_point || wr_char) && !full;
 
-    // A command, 36 bits: {character?, opaque or erase, x0, y0, x1, y1}. A point is a line
-    // that ends where it starts. A character's code travels in y1.
-    wire [35:0] cmd = wr_char  ? {1'b1, opaque, x0, y0,       9'd0, wb_dat_i} :
-                      wr_point ? {1'b0, erase,  x0, wb_dat_i, x0,   wb_dat_i} :
-                                 {1'b0, erase,  x0, y0,       x1,   wb_dat_i};
+    // A command, 44 bits: {character?, opaque, colour, x0, y0, x1, y1}. A point is a line that
+    // ends where it starts. A character's code travels in y1, its background colour in x1.
+    wire [7:0]  pen = erase ? back : color;
+    wire [43:0] cmd = wr_char  ? {1'b1, opaque, color, x0, y0,       1'b0, back, wb_dat_i} :
+                      wr_point ? {1'b0, 1'b0,   pen,   x0, wb_dat_i, x0,         wb_dat_i} :
+                                 {1'b0, 1'b0,   pen,   x0, y0,       x1,         wb_dat_i};
 
     always @(posedge clk)
         if (rst) begin
             hold <= 1'b0;  opaque <= 1'b0;  erase <= 1'b0;
             x0 <= 9'd0;  y0 <= 8'd0;  x1 <= 9'd0;
+            color <= 8'hFF;  back <= 8'h01;
         end else if (wr)
             case (wb_adr_i)
                 4'd0:  x0[7:0] <= wb_dat_i;
@@ -94,14 +106,16 @@ module wb_gpu #(
                 4'd7:  hold    <= wb_dat_i[0];
                 4'd9:  if (push) x0 <= x0 + 9'd8;
                 4'd10: {erase, opaque} <= wb_dat_i[1:0];
+                4'd11: color   <= wb_dat_i;
+                4'd12: back    <= wb_dat_i;
                 default: ;
             endcase
 
-    // ---- the command FIFO, in a block RAM ---------------------------------------------
+    // ---- the command FIFO, in block RAM -----------------------------------------------
     // The RAM answers a clock after the address, so the next command is read ahead
     // into `head`; head_valid says it is there.
-    reg  [35:0] fifo [0:255];
-    reg  [35:0] head;
+    reg  [43:0] fifo [0:255];
+    reg  [43:0] head;
     reg         head_valid;
     reg  [7:0]  wptr, rptr;
     reg  [8:0]  count;                 // in the RAM, not counting head
@@ -122,21 +136,15 @@ module wb_gpu #(
             else if (pop) head_valid <= 1'b0;
         end
 
-    // ---- the dispatcher: the command at the head goes to a free engine -------------------
-    wire [N-1:0] busy;
-    reg  [N-1:0] start;
-    wire         is_char = head[35];
-    integer      e;
-    always @(*) begin
-        start = {N{1'b0}};
-        if (head_valid && !hold) begin
-            if (is_char) start[CHAR_ENG] = !busy[CHAR_ENG];
-            else for (e = ENGINES - 1; e >= 0; e = e - 1)
-                if (!busy[e]) begin start = {N{1'b0}}; start[e] = 1'b1; end   // the lowest free one
-        end
-    end
-    assign pop = |start;
-    wire   busy_any = (count != 9'd0) || head_valid || (|busy);
+    // ---- the command at the head goes to its engine when the one before is finished ---------
+    wire line_busy, char_busy;
+    wire is_char    = head[43];
+    assign pop      = head_valid && !hold && !line_busy && !char_busy;
+    wire start_line = pop && !is_char;
+    wire start_char = pop && is_char;
+    reg  [7:0] ink, paper;                 // the running command's colours
+    always @(posedge clk) if (pop) {ink, paper} <= {head[41:34], head[15:8]};
+    wire busy_any   = (count != 9'd0) || head_valid || line_busy || char_busy || draw_req;
 
     // ---- register reads -------------------------------------------------------------------
     always @(posedge clk)
@@ -149,83 +157,71 @@ module wb_gpu #(
                     4'd6:    wb_dat_o <= {6'd0, busy_any, full};
                     4'd7:    wb_dat_o <= {7'd0, hold};
                     4'd10:   wb_dat_o <= {6'd0, erase, opaque};
+                    4'd11:   wb_dat_o <= color;
+                    4'd12:   wb_dat_o <= back;
                     default: wb_dat_o <= 8'h00;
                 endcase
         end
 
-    // ---- the engines ---------------------------------------------------------------------
-    wire [N-1:0] req, pd;
-    reg  [N-1:0] gnt;
-    wire [8:0]   px [0:N-1];
-    wire [7:0]   py [0:N-1];
+    // ---- the engines: only one is busy at a time -------------------------------------------
+    wire       line_req, char_req, char_on;
+    wire [8:0] line_x, char_x;
+    wire [7:0] line_y, char_y;
+    wire       gnt = !draw_req;            // the pixel register below is free
 
-    genvar g;
-    generate
-        for (g = 0; g < ENGINES; g = g + 1) begin : core
-            line_engine u_eng (.clk(clk), .rst(rst), .start(start[g]),
-                               .x0(head[33:25]), .y0(head[24:17]), .x1(head[16:8]), .y1(head[7:0]),
-                               .busy(busy[g]), .req(req[g]), .px(px[g]), .py(py[g]), .gnt(gnt[g]));
-            reg pen;                                   // 1: set pixels, 0: erase
-            always @(posedge clk) if (start[g]) pen <= !head[34];
-            assign pd[g] = pen;
+    line_engine u_line (.clk(clk), .rst(rst), .start(start_line),
+                        .x0(head[33:25]), .y0(head[24:17]), .x1(head[16:8]), .y1(head[7:0]),
+                        .busy(line_busy), .req(line_req), .px(line_x), .py(line_y), .gnt(gnt));
+
+    char_engine u_char (.clk(clk), .rst(rst), .start(start_char),
+                        .x(head[33:25]), .y(head[24:17]), .code(head[6:0]), .opaque(head[42]),
+                        .busy(char_busy), .req(char_req), .px(char_x), .py(char_y),
+                        .pd(char_on), .gnt(gnt));
+
+    // ---- the pixel that waits for the SDRAM --------------------------------------------------
+    wire [8:0] px = char_busy ? char_x : line_x;
+    wire [7:0] py = char_busy ? char_y : line_y;
+    always @(posedge clk)
+        if (rst) draw_req <= 1'b0;
+        else if (draw_req) begin
+            if (draw_ack) draw_req <= 1'b0;
+        end else begin
+            draw_req <= (line_req || char_req) && px < 9'd320 && py < 8'd200;    // clipped
+            draw_adr <= {PICTURE, py, px};
+            draw_d   <= (char_busy && !char_on) ? paper : ink;
         end
-    endgenerate
 
-    char_engine u_char (.clk(clk), .rst(rst), .start(start[CHAR_ENG]),
-                        .x(head[33:25]), .y(head[24:17]), .code(head[6:0]), .opaque(head[34]),
-                        .busy(busy[CHAR_ENG]), .req(req[CHAR_ENG]), .px(px[CHAR_ENG]), .py(py[CHAR_ENG]),
-                        .pd(pd[CHAR_ENG]), .gnt(gnt[CHAR_ENG]));
-
-    // ---- where a pixel lives ----------------------------------------------------------------
-    function [1:0] bank_of(input [1:0] x, input y);
-        bank_of = x + {y, 1'b0};
-    endfunction
-    function [13:0] addr_of(input [6:0] xdiv4, input [7:0] y);
-        addr_of = {y, 6'd0} + {2'd0, y, 4'd0} + {7'd0, xdiv4};       // y * 80 + x / 4
-    endfunction
-
-    // ---- bank arbiters: per bank, the lowest-numbered engine that asks gets it ----------------
-    reg  [3:0]  b_taken, b_we, b_d;
-    reg  [13:0] b_addr [0:3];
-    reg  [1:0]  bk;
-    integer b, j;
-    always @(*) begin
-        for (b = 0; b < 4; b = b + 1) b_addr[b] = 14'd0;
-        b_taken = 4'd0;  b_we = 4'd0;  b_d = 4'd0;
-        gnt = {N{1'b0}};
-        bk  = 2'd0;
-        for (j = 0; j < N; j = j + 1) begin
-            bk = bank_of(px[j][1:0], py[j][0]);
-            if (req[j] && !b_taken[bk]) begin
-                gnt[j]      = 1'b1;
-                b_taken[bk] = 1'b1;
-                b_we[bk]    = (px[j] < 9'd320) && (py[j] < 8'd200);     // clipped: granted, not written
-                b_d[bk]     = pd[j];
-                b_addr[bk]  = addr_of(px[j][8:2], py[j]);
-            end
-        end
-    end
-
-    // ---- VRAM ----------------------------------------------------------------------------------
-    wire [3:0]  q;
-    wire [13:0] rd_addr;
-    generate
-        for (g = 0; g < 4; g = g + 1) begin : bank
-            vram_bank u_bank (.clk(clk), .a_addr(rd_addr), .a_q(q[g]),
-                              .b_we(b_we[g]), .b_addr(b_addr[g]), .b_d(b_d[g]));
-        end
-    endgenerate
-
-    // ---- scan-out: 640x480, every pixel doubled, 40 blank lines above and below -----------------
-    // VRAM answers a clock after the address, so everything else is a clock late too.
+    // ---- scan-out: 640x480, every pixel doubled, 40 blank lines above and below ----------------
+    // Each row of the picture is shown twice, for 1600 clocks. In that time the next one is
+    // fetched into the other half of the line buffer: 5 times 16 words. That takes about 110
+    // clocks, so there is a lot of time to spare.
     reg  [9:0] h, v;
     wire       pic = (h < 10'd640) && (v >= 10'd40) && (v < 10'd440);
     wire [8:0] sx  = h[9:1];
-    wire [7:0] sy  = v[8:1] - 8'd20;
-    assign     rd_addr = addr_of(sx[8:2], sy);
+    wire       odd = v[1];                 // the picture's row (v - 40) / 2 is an odd one
+
+    reg  [7:0] row;                        // the row that is being fetched
+    reg  [2:0] ask;                        // which 16 words to ask for; 5 = all of them asked for
+    reg  [6:0] got;                        // words that have arrived
+    assign scan_req = (ask != 3'd5);
+    assign scan_adr = {PICTURE, row, ask, 6'd0};
+    always @(posedge clk)
+        if (vid_rst) begin row <= 8'd0;  ask <= 3'd5;  got <= 7'd0; end
+        else if (h == 10'd0 && !v[0] && v >= 10'd38 && v < 10'd438) begin
+            row <= v[8:1] - 8'd19;  ask <= 3'd0;  got <= 7'd0;
+        end else begin
+            if (scan_ack)   ask <= ask + 3'd1;
+            if (scan_valid) got <= got + 7'd1;
+        end
+
+    reg [31:0] lines [0:255];
+    reg [31:0] q;
+    always @(posedge clk) if (scan_valid) lines[{row[0], got}] <= scan_q;
+    always @(posedge clk) q <= lines[{odd, sx[8:2]}];
+
+    // The line buffer answers a clock after the address, so everything else is a clock late too.
     reg        pic_d;
     reg  [1:0] sel_d;
-
     always @(posedge clk)
         if (vid_rst) begin
             h <= 10'd0;  v <= 10'd0;
@@ -237,7 +233,7 @@ module wb_gpu #(
             vid_vsync <= !(v >= 10'd490 && v < 10'd492);
             vid_de    <= (h < 10'd640) && (v < 10'd480);
             pic_d     <= pic;
-            sel_d     <= bank_of(sx[1:0], sy[0]);
+            sel_d     <= sx[1:0];
         end
-    assign vid_pixel = pic_d && q[sel_d];
+    assign vid_pixel = pic_d ? q[8 * sel_d +: 8] : back;
 endmodule

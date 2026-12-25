@@ -28,8 +28,6 @@ module top (
     output wire [2:0] tmds_d_p,
     output wire [2:0] tmds_d_n
 );
-    localparam [23:0] INK = 24'hFFFFFF, PAPER = 24'h000060;    // white on dark blue
-
     wire pclk, clk_x5, locked;
     clocks u_clocks (.clk_27(clk), .clk_x5(clk_x5), .clk(pclk), .locked(locked));
 
@@ -47,7 +45,10 @@ module top (
     end
     wire por_rst = ~por[15];
 
-    wire hsync, vsync, de, pixel, core1_run;
+    wire hsync, vsync, de, core1_run;
+    wire [7:0] pixel;                  // 3 bits red, 3 green, 2 blue: repeated to fill 8 bits each
+    wire [23:0] rgb = {pixel[7:5], pixel[7:5], pixel[7:6],
+                       pixel[4:2], pixel[4:2], pixel[4:3], {4{pixel[1:0]}}};
     wire [3:0] leds;
     soc u_soc (.clk(pclk), .rst_i(por_rst | s1_sync[1]), .vid_rst(por_rst),
                .uart_tx(uart_tx), .uart_rx(uart_rx),
@@ -60,7 +61,7 @@ module top (
                .core1_run(core1_run), .leds(leds));
 
     hdmi_out u_hdmi (.clk(pclk), .clk_x5(clk_x5), .rst(por_rst),
-                     .hsync(hsync), .vsync(vsync), .de(de), .rgb(pixel ? INK : PAPER),
+                     .hsync(hsync), .vsync(vsync), .de(de), .rgb(rgb),
                      .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n),
                      .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n));
 

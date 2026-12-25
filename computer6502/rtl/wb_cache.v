@@ -18,7 +18,7 @@
 //
 //   READ, hit    ACK after one clock, as fast as a block RAM
 //   READ, miss   the word comes from the SDRAM and replaces the line: 5 clocks, or more if
-//                the SDRAM is still writing or refreshing
+//                the SDRAM has something else to do
 //   WRITE        goes to the SDRAM always ("write-through"), so the SDRAM is never out of
 //                date. ACK after one clock: the CPU doesn't wait for the SDRAM, only
 //                the next miss or write may have to. If the word is in the cache, it is
@@ -37,11 +37,11 @@ module wb_cache #(
     input  wire [7:0]  wb_dat_i,
     output wire [7:0]  wb_dat_o,
     output wire        wb_ack_o,
-    // the SDRAM controller
-    input  wire        ram_ready,
-    output wire        ram_start,
+    // the SDRAM, through sdram_ports.v
+    output wire        ram_req,
+    input  wire        ram_ack,            // accepted, in this clock
     input  wire [31:0] ram_q,
-    input  wire        ram_done
+    input  wire        ram_valid
 );
     localparam integer LINES = 1 << INDEX, TAG = 21 - INDEX;
 
@@ -56,7 +56,7 @@ module wb_cache #(
     wire [INDEX-1:0] index = (state == CLEAR) ? clear : wb_adr_i[INDEX+1:2];
     wire [TAG-1:0]   tag   = wb_adr_i[22:INDEX+2];
     wire [1:0]       lane  = wb_adr_i[1:0];
-    wire             fill  = (state == FILL) && ram_done;
+    wire             fill  = (state == FILL) && ram_valid;
     wire             store;                // change one byte
     wire [3:0]       wr    = fill ? 4'b1111 : store ? 4'b0001 << lane : 4'b0000;
     wire [31:0]      new_q = fill ? ram_q : {4{wb_dat_i}};
@@ -76,8 +76,8 @@ module wb_cache #(
     wire look  = (state == LOOK) && wb_stb_i;
     wire hit   = (q_tag == {1'b1, tag});
     wire r_hit = look && !wb_we_i && hit;
-    assign ram_start = look && ram_ready && (wb_we_i || !hit);
-    wire wrote = ram_start && wb_we_i;
+    assign ram_req = look && (wb_we_i || !hit);
+    wire wrote = ram_ack && wb_we_i;
     assign store = wrote && hit;
 
     reg filled;                            // ram_q is the answer
@@ -97,8 +97,8 @@ module wb_cache #(
                 // (During the ACK of a miss, STB is still the old one.)
                 IDLE: if (wb_stb_i && !filled) state <= LOOK;
                 LOOK: if (!wb_stb_i || r_hit || wrote) state <= IDLE;
-                      else if (ram_start)              state <= FILL;
-                FILL: if (ram_done) begin filled <= 1'b1; state <= IDLE; end
+                      else if (ram_ack)                state <= FILL;
+                FILL: if (ram_valid) begin filled <= 1'b1; state <= IDLE; end
             endcase
         end
 endmodule
